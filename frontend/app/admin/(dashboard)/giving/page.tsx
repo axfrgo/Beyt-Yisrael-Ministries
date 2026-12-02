@@ -65,6 +65,7 @@ const EMPTY: Draft = {
 };
 
 const STATUS_LABELS: Record<string, string> = {
+  pending: "Card checkout pending",
   pledged: "Pledged",
   received: "Received",
   cancelled: "Cancelled",

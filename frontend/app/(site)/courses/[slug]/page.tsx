@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import PageHero from "@/components/PageHero";
+import { safeHref } from "@/lib/safeUrl";
 import { getCourse } from "@/lib/teachings";
 
 export async function generateMetadata({
@@ -49,7 +50,7 @@ export default async function CoursePage({ params }: { params: Promise<{ slug: s
                       ) : null}
                       {lesson.url ? (
                         <a
-                          href={lesson.url}
+                          href={safeHref(lesson.url)}
                           target="_blank"
                           rel="noreferrer"
                           className="mt-3 inline-flex border border-gold bg-gold px-4 py-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#151a2b] transition hover:bg-[#c69c55]"

@@ -3,6 +3,7 @@ import BlockRenderer from "@/components/BlockRenderer";
 import { Ornament } from "@/components/Ornament";
 import { getDaily, getPage, getSettings } from "@/lib/api";
 import { assetUrl } from "@/lib/config";
+import { safeHref } from "@/lib/safeUrl";
 
 export default async function HomePage() {
   const [settings, page, daily] = await Promise.all([getSettings(), getPage("home"), getDaily()]);
@@ -32,11 +33,11 @@ export default async function HomePage() {
               {hero.subtitle}
             </p>
             <div className="mt-10 flex flex-wrap gap-4">
-              <Link href={hero.primary_href || "/bible"} className="btn-gold">
+              <Link href={safeHref(hero.primary_href, "/bible")} className="btn-gold">
                 {hero.primary_label || "Read the Scriptures"}
               </Link>
               {hero.secondary_label ? (
-                <Link href={hero.secondary_href || "/contact"} className="btn-outline">
+                <Link href={safeHref(hero.secondary_href, "/contact")} className="btn-outline">
                   {hero.secondary_label}
                 </Link>
               ) : null}

@@ -39,6 +39,10 @@ export default function MarketAccountPage() {
   const [loading, setLoading] = useState(true);
   const [signedIn, setSignedIn] = useState(false);
   const [memberName, setMemberName] = useState("");
+  const [memberVerified, setMemberVerified] = useState(false);
+  const [stripeReady, setStripeReady] = useState(false);
+  const [subscribeBusy, setSubscribeBusy] = useState(false);
+  const [verifyMessage, setVerifyMessage] = useState<string | null>(null);
   const [seller, setSeller] = useState<SellerProfile | null>(null);
   const [profile, setProfile] = useState({
     display_name: "",
@@ -48,7 +52,7 @@ export default function MarketAccountPage() {
     contact: "",
   });
   const [feePlan, setFeePlan] = useState<"monthly" | "royalty">("monthly");
-  const [monthlyAmount, setMonthlyAmount] = useState("1");
+  const [monthlyAmount, setMonthlyAmount] = useState("3");
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [saleDraft, setSaleDraft] = useState({ listing_id: "", amount: "", note: "" });
   const [editing, setEditing] = useState<number | null>(null);
@@ -64,6 +68,8 @@ export default function MarketAccountPage() {
         signedInName = data.member.name;
         setSignedIn(true);
         setMemberName(data.member.name);
+        setMemberVerified(data.member.email_verified);
+        communityApi.paymentStatus().then((status) => setStripeReady(status.stripe)).catch(() => setStripeReady(false));
         return marketApi.me();
       })
       .then((data) => {
@@ -82,7 +88,7 @@ export default function MarketAccountPage() {
         );
         setFeePlan(found?.fee_plan || "monthly");
         setMonthlyAmount(
-          found ? String(Math.max(1, found.monthly_amount_cents / 100)) : "1",
+          found ? String(Math.min(5, Math.max(3, found.monthly_amount_cents / 100))) : "3",
         );
       })
       .catch(() => setSignedIn(false))
@@ -131,6 +137,37 @@ export default function MarketAccountPage() {
       setError(err instanceof Error ? err.message : "Could not save the listing.");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const resendVerification = async () => {
+    setVerifyMessage(null);
+    try {
+      const result = await communityApi.resendVerification();
+      setVerifyMessage(
+        result.already_verified
+          ? "Your email is already verified."
+          : result.sent
+            ? "A new verification link has been sent. Check your inbox."
+            : "The email could not be sent just now. Please try again later.",
+      );
+      if (result.already_verified) setMemberVerified(true);
+    } catch (err) {
+      setVerifyMessage(err instanceof Error ? err.message : "Could not send the verification email.");
+    }
+  };
+
+  const subscribe = async () => {
+    if (subscribeBusy) return;
+    setSubscribeBusy(true);
+    setError(null);
+    try {
+      const data = await marketApi.subscribe();
+      if (!data.url) throw new Error("Stripe did not return a checkout link.");
+      window.location.href = data.url;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not open card support.");
+      setSubscribeBusy(false);
     }
   };
 
@@ -218,6 +255,23 @@ export default function MarketAccountPage() {
           </div>
         ) : null}
 
+        {signedIn && !memberVerified ? (
+          <div className="mb-6 border border-amber-200 bg-amber-50 px-5 py-4 text-sm text-amber-900">
+            <p className="font-semibold">Verify your email before taking card support.</p>
+            <p className="mt-1 text-[13px] leading-relaxed">
+              Verified accounts are the ones allowed to see market contacts and set up monthly card giving.
+            </p>
+            <button
+              type="button"
+              onClick={resendVerification}
+              className="mt-3 min-h-10 border border-amber-300 bg-white px-4 py-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-amber-900 transition hover:border-amber-500"
+            >
+              Resend verification email
+            </button>
+            {verifyMessage ? <p className="mt-2 text-[13px]">{verifyMessage}</p> : null}
+          </div>
+        ) : null}
+
         {signedIn ? (
           <div className="grid gap-8 lg:grid-cols-[1fr_1.2fr]">
             <form onSubmit={saveProfile} className="h-fit border border-ink/10 bg-white p-6 shadow-card">
@@ -277,10 +331,10 @@ export default function MarketAccountPage() {
                       className="mt-1"
                     />
                     <span>
-                      <span className="block text-sm font-semibold text-midnight">Monthly gift of $1 or more</span>
+                      <span className="block text-sm font-semibold text-midnight">Monthly gift of $3 to $5</span>
                       <span className="mt-1 block text-[12px] leading-relaxed text-ink/55">
-                        A monthly donation to the market upkeep fund. The elders confirm each month before
-                        your stall stays open.
+                        A monthly gift to the market upkeep fund. Pay by card through Stripe, or send it
+                        another way and ask the elders to confirm it.
                       </span>
                     </span>
                   </label>
@@ -292,8 +346,9 @@ export default function MarketAccountPage() {
                       <input
                         inputMode="decimal"
                         required
-                        min="1"
-                        step="0.01"
+                        min="3"
+                        max="5"
+                        step="1"
                         value={monthlyAmount}
                         onChange={(event) => setMonthlyAmount(event.target.value)}
                         className="mt-1.5 w-full border border-ink/15 bg-white px-3 py-2.5 text-sm outline-none focus:border-gold"
@@ -413,18 +468,30 @@ export default function MarketAccountPage() {
                     <p className="font-semibold">Your market support is not current.</p>
                     <p className="mt-1 text-[13px] leading-relaxed">
                       {seller.fee_plan === "monthly"
-                        ? "Give at least $1 to the market upkeep fund, then ask the elders to confirm the gift. Your monthly amount is $"
+                        ? "Set up monthly card support, or give $3 to $5 another way and ask the elders to confirm it. Your monthly amount is $"
                         : "Your 5% balance needs attention. "}
                       {seller.fee_plan === "monthly" ? (seller.monthly_amount_cents / 100).toFixed(2) : ""}
                       {seller.fee_plan === "monthly" ? "." : ""}
                     </p>
                     {seller.fee_plan === "monthly" ? (
-                      <Link
-                        href="/give?fund=community-market-upkeep"
-                        className="mt-2 inline-block text-[11px] font-semibold uppercase tracking-[0.14em] text-gold hover:underline"
-                      >
-                        Open the market upkeep fund
-                      </Link>
+                      <div className="mt-3 flex flex-wrap items-center gap-3">
+                        {stripeReady ? (
+                          <button
+                            type="button"
+                            onClick={subscribe}
+                            disabled={subscribeBusy}
+                            className="btn-dark px-4 py-2.5 text-[10px] disabled:opacity-60"
+                          >
+                            {subscribeBusy ? "Opening Stripe…" : "Set up monthly card support"}
+                          </button>
+                        ) : null}
+                        <Link
+                          href="/give?fund=community-market-upkeep"
+                          className="text-[11px] font-semibold uppercase tracking-[0.14em] text-gold hover:underline"
+                        >
+                          Open the market upkeep fund
+                        </Link>
+                      </div>
                     ) : null}
                   </div>
                 ) : (

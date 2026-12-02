@@ -714,8 +714,8 @@ def seed_community(conn: sqlite3.Connection) -> None:
         return
     now = utcnow()
     cursor = conn.execute(
-        "INSERT INTO members (email, name, username, password_hash, bio, avatar, created_at) "
-        "VALUES (?, ?, ?, ?, ?, '', ?)",
+        "INSERT INTO members (email, name, username, password_hash, bio, avatar, "
+        "email_verified, created_at) VALUES (?, ?, ?, ?, ?, '', 1, ?)",
         (
             DEFAULT_MEMBER_EMAIL,
             "Beyt Yisrael Ministries",
@@ -944,8 +944,8 @@ CAMPAIGNS = [
             "The monthly gifts and 5% sale contributions that keep the community market running."
         ),
         "body": (
-            "The market belongs to the house. A seller may support it with a monthly gift of $1 "
-            "or more, or with 5% of each recorded sale. This fund receives those gifts and the "
+            "The market belongs to the house. A seller may support it with a monthly gift of $3 "
+            "to $5, or with 5% of each recorded sale. This fund receives those gifts and the "
             "market's share of sales; it covers hosting, payment processing and the quiet work of "
             "keeping the stalls open. Gifts are recorded as pledges until the ministry confirms "
             "how they were sent."
@@ -1034,6 +1034,15 @@ def seed_campaigns(conn: sqlite3.Connection) -> None:
         ).fetchone():
             insert_campaign(conn, market, count + 1, now)
         meta_set(conn, "campaigns.seed_revision", "4")
+        conn.commit()
+
+    if revision < 5:
+        conn.execute(
+            "UPDATE campaigns SET body = replace(body, ?, ?), updated_at = ? "
+            "WHERE slug = 'community-market-upkeep'",
+            ("monthly gift of $1 or more", "monthly gift of $3 to $5", now),
+        )
+        meta_set(conn, "campaigns.seed_revision", "5")
         conn.commit()
 
 

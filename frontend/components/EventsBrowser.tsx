@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { cn } from "@/lib/config";
+import { safeHref } from "@/lib/safeUrl";
 import { getCalendar, getEvents } from "@/lib/api";
 import type { CalendarPayload, GatheringEvent } from "@/lib/types";
 
@@ -444,7 +445,7 @@ function EventCard({ event }: { event: GatheringEvent }) {
       </p>
       {event.url ? (
         <a
-          href={event.url}
+          href={safeHref(event.url)}
           target="_blank"
           rel="noreferrer"
           className="mt-4 inline-flex border border-gold bg-gold px-4 py-2 text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[#151a2b] transition hover:bg-[#c69c55]"

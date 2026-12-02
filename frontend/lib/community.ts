@@ -4,6 +4,7 @@ export type CommunityMember = {
   username: string;
   bio: string;
   avatar: string;
+  email_verified: boolean;
   joined: string;
 };
 
@@ -135,10 +136,28 @@ export const communityApi = {
     return request<{ member: CommunityMember; followers: number; following: number }>("/me");
   },
   register(payload: { name: string; email: string; username: string; password: string }) {
-    return request<{ member: CommunityMember }>("/register", {
+    return request<{
+      member: CommunityMember;
+      verification_required: boolean;
+      verification_sent: boolean;
+    }>("/register", {
       method: "POST",
       body: JSON.stringify(payload),
     });
+  },
+  verifyEmail(token: string) {
+    return request<{ member: CommunityMember; verified: boolean }>("/email/verify", {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    });
+  },
+  resendVerification() {
+    return request<{ sent: boolean; already_verified: boolean }>("/email/resend", {
+      method: "POST",
+    });
+  },
+  paymentStatus() {
+    return request<{ stripe: boolean; paypal: boolean }>("/payments/status");
   },
   login(payload: { identifier: string; password: string }) {
     return request<{ member: CommunityMember }>("/login", {

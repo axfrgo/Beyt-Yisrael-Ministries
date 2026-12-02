@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { assetUrl } from "@/lib/config";
+import { safeHref } from "@/lib/safeUrl";
 import type { PageSummary, Settings } from "@/lib/types";
 import { Emblem } from "./Ornament";
 
@@ -115,7 +116,7 @@ export default function SiteFooter({
                 {socials.map((item) => (
                   <a
                     key={item.label}
-                    href={item.href}
+                    href={safeHref(item.href)}
                     target="_blank"
                     rel="noreferrer noopener"
                     className="inline-flex min-h-10 items-center text-parchment/60 transition hover:text-gold-soft sm:inline sm:min-h-0"

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/config";
+import { safeHref } from "@/lib/safeUrl";
 import { getCreatures } from "@/lib/learn";
 import type { CreaturePayload } from "@/lib/learn";
 
@@ -194,7 +195,7 @@ export default function CreatureBrowser() {
               </span>
               {creature.wiki_url ? (
                 <a
-                  href={creature.wiki_url}
+                  href={safeHref(creature.wiki_url)}
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex min-h-10 items-center text-[10px] font-semibold uppercase tracking-[0.16em] text-ink/40 underline decoration-gold/40 underline-offset-4 transition hover:text-midnight"

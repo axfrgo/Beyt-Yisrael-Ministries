@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import PageHero from "@/components/PageHero";
 import { getLetters } from "@/lib/learn";
+import { safeHref } from "@/lib/safeUrl";
 
 export const metadata: Metadata = {
   title: "Hebrew aleph-bet",
@@ -64,7 +65,7 @@ export default async function AlphabetPage() {
 
                 {letter.wiki_url ? (
                   <a
-                    href={letter.wiki_url}
+                    href={safeHref(letter.wiki_url)}
                     target="_blank"
                     rel="noreferrer"
                     className="mt-4 inline-block text-[10px] font-semibold uppercase tracking-[0.16em] text-ink/40 underline decoration-gold/40 underline-offset-4 transition hover:text-midnight"

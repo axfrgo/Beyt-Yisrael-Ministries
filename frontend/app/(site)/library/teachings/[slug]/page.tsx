@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { safeHref } from "@/lib/safeUrl";
 import { getTeaching } from "@/lib/teachings";
 
 export async function generateMetadata({
@@ -111,7 +112,7 @@ export default async function TeachingPage({ params }: { params: Promise<{ slug:
 
       {video.url ? (
         <a
-          href={video.url}
+          href={safeHref(video.url)}
           target="_blank"
           rel="noreferrer"
           className="btn-gold mt-7 px-6 py-3.5 text-[10.5px]"

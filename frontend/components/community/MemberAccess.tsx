@@ -11,6 +11,7 @@ export default function MemberAccess() {
   const [signIn, setSignIn] = useState({ identifier: "", password: "" });
   const [busy, setBusy] = useState<"" | "join" | "signin">("");
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const createAccount = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -18,8 +19,14 @@ export default function MemberAccess() {
     setBusy("join");
     setError(null);
     try {
-      await communityApi.register(join);
-      router.push("/community");
+      const result = await communityApi.register(join);
+      setNotice(
+        result.verification_sent
+          ? "Check your email for a verification link. You can browse now, but market contacts stay hidden until the address is verified."
+          : "Your account is open. We could not send the verification email just now; use the resend option in the market or community area later.",
+      );
+      setError(null);
+      setBusy("");
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not create your account.");
@@ -33,7 +40,14 @@ export default function MemberAccess() {
     setBusy("signin");
     setError(null);
     try {
-      await communityApi.login(signIn);
+      const result = await communityApi.login(signIn);
+      if (!result.member.email_verified) {
+        setNotice(
+          "You are signed in, but your email is not verified yet. Open the market account page to resend the verification link; market contacts stay hidden until it is confirmed.",
+        );
+        setBusy("");
+        return;
+      }
       router.push("/community");
       router.refresh();
     } catch (err) {
@@ -173,6 +187,11 @@ export default function MemberAccess() {
         </div>
       </div>
 
+      {notice ? (
+        <p className="mt-6 border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+          {notice}
+        </p>
+      ) : null}
       {error ? (
         <p className="mt-6 border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>
       ) : null}

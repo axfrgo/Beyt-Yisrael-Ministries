@@ -72,7 +72,13 @@ export function price(cents: number): string {
 
 export const marketApi = {
   listings() {
-    return communityRequest<{ listings: MarketListing[]; sellers: MarketSeller[]; signed_in: boolean }>("/market");
+    return communityRequest<{
+      listings: MarketListing[];
+      sellers: MarketSeller[];
+      signed_in: boolean;
+      viewer_verified: boolean;
+      verification_required: boolean;
+    }>("/market");
   },
   me() {
     return communityRequest<{ seller: SellerProfile | null }>("/market/me");
@@ -130,5 +136,8 @@ export const marketApi = {
       method: "POST",
       body: JSON.stringify(payload),
     });
+  },
+  subscribe() {
+    return communityRequest<{ url: string }>("/market/subscription", { method: "POST" });
   },
 };

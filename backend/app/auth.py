@@ -6,13 +6,13 @@ import hashlib
 import hmac
 import os
 import secrets
-import time
 from datetime import datetime, timedelta, timezone
 
 import jwt
 from fastapi import HTTPException, Request
 
 from .db import DATA_DIR, connect
+from .rate_limit import bump_hit, clear_hits, count_hits
 
 ITERATIONS = 210_000
 COOKIE_NAME = "bym_admin"
@@ -38,8 +38,9 @@ def _load_secret() -> str:
 
 SECRET = _load_secret()
 
-# Very small in-memory throttle for failed logins: email -> [attempts, first_ts]
-_FAILED_LOGINS: dict[str, list[float]] = {}
+# Failed logins are counted in the database so a restart cannot clear a lockout.
+LOGIN_FAILURE_WINDOW = 300
+LOGIN_FAILURE_LIMIT = 8
 
 
 def hash_password(password: str) -> str:
@@ -82,29 +83,20 @@ def decode_token(token: str) -> dict:
         raise HTTPException(status_code=401, detail="Invalid session token.")
 
 
+def _login_failure_key(email: str) -> str:
+    return f"login-fail:{email.lower().strip()}"
+
+
 def login_throttled(email: str) -> bool:
-    key = email.lower().strip()
-    record = _FAILED_LOGINS.get(key)
-    if not record:
-        return False
-    attempts, first = record
-    if time.time() - first > 300:
-        _FAILED_LOGINS.pop(key, None)
-        return False
-    return attempts >= 8
+    return count_hits(_login_failure_key(email), LOGIN_FAILURE_WINDOW) >= LOGIN_FAILURE_LIMIT
 
 
 def record_login_failure(email: str) -> None:
-    key = email.lower().strip()
-    record = _FAILED_LOGINS.get(key)
-    if not record or time.time() - record[1] > 300:
-        _FAILED_LOGINS[key] = [1, time.time()]
-    else:
-        record[0] += 1
+    bump_hit(_login_failure_key(email), LOGIN_FAILURE_WINDOW)
 
 
 def clear_login_failures(email: str) -> None:
-    _FAILED_LOGINS.pop(email.lower().strip(), None)
+    clear_hits(_login_failure_key(email))
 
 
 def current_admin(request: Request) -> dict:
@@ -172,7 +164,8 @@ def optional_member(request: Request) -> dict | None:
     conn = connect()
     try:
         row = conn.execute(
-            "SELECT id, email, name, username, bio, avatar FROM members WHERE id = ?",
+            "SELECT id, email, name, username, bio, avatar, email_verified "
+            "FROM members WHERE id = ?",
             (payload.get("sub"),),
         ).fetchone()
     finally:

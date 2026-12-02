@@ -3,6 +3,7 @@ uvicorn>=0.30
 python-multipart>=0.0.9
 pillow>=10.0
 pyjwt>=2.8
+stripe>=17.1
 psycopg[binary]>=3.2
 faster-whisper>=1.2
 av==15.1.0

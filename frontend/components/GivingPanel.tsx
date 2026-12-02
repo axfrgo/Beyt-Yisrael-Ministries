@@ -8,9 +8,13 @@ const PRESETS = [18, 36, 54, 100];
 export default function GivingPanel({
   initialCampaigns = [],
   initialFund = "",
+  initialPaid = false,
+  initialCancelled = false,
 }: {
   initialCampaigns?: Campaign[];
   initialFund?: string;
+  initialPaid?: boolean;
+  initialCancelled?: boolean;
 }) {
   const [campaigns, setCampaigns] = useState<Campaign[] | null>(
     initialCampaigns.length ? initialCampaigns : null,
@@ -28,6 +32,21 @@ export default function GivingPanel({
   const [website, setWebsite] = useState("");
   const [sending, setSending] = useState(false);
   const [done, setDone] = useState<string | null>(null);
+  const [cardReady, setCardReady] = useState<boolean | null>(null);
+  const [notice, setNotice] = useState<string | null>(
+    initialPaid
+      ? "Your card checkout was completed. Stripe is confirming the gift, and it will show as received once the payment notice arrives."
+      : initialCancelled
+        ? "The card checkout was cancelled. Nothing was charged."
+        : null,
+  );
+
+  useEffect(() => {
+    givingApi
+      .paymentStatus()
+      .then((status) => setCardReady(status.stripe))
+      .catch(() => setCardReady(false));
+  }, []);
 
   useEffect(() => {
     if (initialCampaigns.length) return;
@@ -56,8 +75,8 @@ export default function GivingPanel({
 
   const chosen = campaigns?.find((campaign) => campaign.slug === slug) || null;
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
+  const recordPledge = async (event?: FormEvent) => {
+    event?.preventDefault();
     if (!slug || sending) return;
     const gift = Number(amount);
     if (!Number.isFinite(gift) || gift < 1) {
@@ -86,8 +105,44 @@ export default function GivingPanel({
     }
   };
 
+  const payByCard = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!slug || sending) return;
+    const gift = Number(amount);
+    if (!name.trim()) {
+      setError("Enter your name before opening card checkout.");
+      return;
+    }
+    if (!Number.isFinite(gift) || gift < 1) {
+      setError("Enter an amount of at least 1.");
+      return;
+    }
+    setSending(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await givingApi.checkout(slug, {
+        name: name.trim(),
+        email: email.trim(),
+        amount: gift,
+        note,
+        website,
+      });
+      if (!result.url) throw new Error("Card checkout is not available just now.");
+      window.location.assign(result.url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not open card checkout.");
+      setSending(false);
+    }
+  };
+
   return (
     <section className="container-page py-12 sm:py-16">
+      {notice ? (
+        <p className="mb-6 border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+          {notice}
+        </p>
+      ) : null}
       {error ? (
         <p className="mb-6 border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>
       ) : null}
@@ -155,7 +210,7 @@ export default function GivingPanel({
 
           <form
             id="give-form"
-            onSubmit={submit}
+            onSubmit={payByCard}
             className="h-fit border border-ink/10 bg-midnight p-6 text-parchment shadow-soft lg:sticky lg:top-24"
           >
             <p className="eyebrow text-gold-soft">Give</p>
@@ -260,14 +315,23 @@ export default function GivingPanel({
               />
               <button
                 type="submit"
-                disabled={sending || !chosen}
+                disabled={sending || !chosen || cardReady !== true}
                 className="w-full bg-gold px-5 py-3 text-[11px] font-semibold uppercase tracking-[0.2em] text-midnight-deep transition hover:bg-gold-soft disabled:opacity-60"
               >
-                {sending ? "Recording…" : "Record my pledge"}
+                {sending ? "Opening secure checkout…" : "Give securely by card"}
+              </button>
+              <button
+                type="button"
+                onClick={() => recordPledge()}
+                disabled={sending || !chosen}
+                className="w-full border border-parchment/20 px-5 py-3 text-[11px] font-semibold uppercase tracking-[0.2em] text-parchment/70 transition hover:border-gold disabled:opacity-60"
+              >
+                {sending ? "Recording…" : "Record a pledge instead"}
               </button>
               <p className="text-[11px] leading-relaxed text-parchment/40">
-                Nothing is charged on this page. Give with a willing heart, each as YHWH has prospered
-                him.
+                {cardReady === false
+                  ? "Card giving is not open yet. Record a pledge and the ministry will follow up."
+                  : "Card gifts use Stripe. A pledge records a gift you will send another way."}
               </p>
             </div>
           </form>

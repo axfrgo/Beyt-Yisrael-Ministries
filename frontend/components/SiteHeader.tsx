@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { assetUrl, cn } from "@/lib/config";
+import { safeHref } from "@/lib/safeUrl";
 import type { PageSummary, Settings } from "@/lib/types";
 import { Emblem } from "./Ornament";
 
@@ -290,7 +291,7 @@ export default function SiteHeader({ settings, pages }: { settings: Settings; pa
       {announcement.enabled && announcement.text ? (
         <div className="bg-midnight-deep px-4 py-2.5 text-center text-[12px] tracking-wide text-parchment/85">
           {announcement.href ? (
-            <Link href={announcement.href} className="hover:text-gold-soft">
+            <Link href={safeHref(announcement.href)} className="hover:text-gold-soft">
               {announcement.text} <span aria-hidden="true">→</span>
             </Link>
           ) : (

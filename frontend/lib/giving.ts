@@ -60,6 +60,18 @@ export const givingApi = {
       body: JSON.stringify(payload),
     });
   },
+  checkout(
+    slug: string,
+    payload: { name: string; email: string; amount: number; note: string; website: string },
+  ) {
+    return communityRequest<{ url: string; pledge_id: number }>(`/campaigns/${slug}/checkout`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+  paymentStatus() {
+    return communityRequest<{ stripe: boolean; paypal: boolean }>("/payments/status");
+  },
   ideas() {
     return communityRequest<{ ideas: Idea[] }>("/ideas");
   },

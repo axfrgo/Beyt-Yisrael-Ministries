@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/config";
+import { safeHref } from "@/lib/safeUrl";
 import { communityApi } from "@/lib/community";
 import type { LibraryVideo } from "@/lib/community";
 
@@ -112,7 +113,7 @@ export default function LibraryBrowser() {
                 </Link>
                 {video.url ? (
                   <a
-                    href={video.url}
+                    href={safeHref(video.url)}
                     target="_blank"
                     rel="noreferrer"
                     className="inline-flex min-h-10 items-center text-[10px] font-semibold uppercase tracking-[0.16em] text-ink/40 transition hover:text-midnight"

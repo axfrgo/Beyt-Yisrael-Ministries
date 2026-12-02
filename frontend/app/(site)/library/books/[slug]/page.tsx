@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import PageHero from "@/components/PageHero";
 import { getBook } from "@/lib/books";
+import { safeHref } from "@/lib/safeUrl";
 
 export async function generateMetadata({
   params,
@@ -39,7 +40,7 @@ export default async function BookPage({ params }: { params: Promise<{ slug: str
             </Link>
             {book.source_url ? (
               <a
-                href={book.source_url}
+                href={safeHref(book.source_url)}
                 target="_blank"
                 rel="noreferrer"
                 className="btn-quiet px-5 py-3 text-[10.5px]"

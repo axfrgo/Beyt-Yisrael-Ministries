@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
+import { communityApi } from "@/lib/community";
 import { marketApi, price, type MarketListing, type MarketSeller } from "@/lib/market";
 
 const KINDS = [
@@ -14,9 +15,12 @@ export default function MarketBrowser() {
   const [listings, setListings] = useState<MarketListing[] | null>(null);
   const [sellers, setSellers] = useState<MarketSeller[]>([]);
   const [signedIn, setSignedIn] = useState(false);
+  const [verified, setVerified] = useState(false);
   const [kind, setKind] = useState("all");
   const [term, setTerm] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [resendBusy, setResendBusy] = useState(false);
+  const [resendMessage, setResendMessage] = useState<string | null>(null);
 
   useEffect(() => {
     marketApi
@@ -25,9 +29,29 @@ export default function MarketBrowser() {
         setListings(data.listings);
         setSellers(data.sellers);
         setSignedIn(data.signed_in);
+        setVerified(data.viewer_verified);
       })
       .catch((err) => setError(err instanceof Error ? err.message : "Could not open the market."));
   }, []);
+
+  const resend = async () => {
+    setResendBusy(true);
+    setResendMessage(null);
+    try {
+      const result = await communityApi.resendVerification();
+      setResendMessage(
+        result.already_verified
+          ? "Your email is already verified. Refresh the page to see the contacts."
+          : result.sent
+            ? "A new verification link has been sent. Check your inbox."
+            : "The email could not be sent just now. Please try again later.",
+      );
+    } catch (err) {
+      setResendMessage(err instanceof Error ? err.message : "Could not send the verification email.");
+    } finally {
+      setResendBusy(false);
+    }
+  };
 
   const visible = useMemo(() => {
     const needle = term.trim().toLowerCase();
@@ -46,7 +70,7 @@ export default function MarketBrowser() {
         <div>
           <p className="font-display text-lg font-semibold text-midnight">Have something to sell?</p>
           <p className="mt-1 text-sm text-ink/55">
-            Sign in, choose a monthly gift of $1 or more or a 5% share of sales, and the elders approve
+            Sign in, choose a monthly gift of $3 to $5 or a 5% share of sales, and the elders approve
             your profile before listings appear.
           </p>
         </div>
@@ -82,6 +106,25 @@ export default function MarketBrowser() {
         <p className="mt-6 border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>
       ) : null}
 
+      {signedIn && !verified ? (
+        <div className="mt-6 border border-amber-200 bg-amber-50 px-5 py-4 text-sm text-amber-900">
+          <p className="font-semibold">Verify your email to see seller contacts.</p>
+          <p className="mt-1 text-[13px] leading-relaxed">
+            Anyone can create an account, so contact details are only released after the address is
+            confirmed. The rest of the market stays open to you.
+          </p>
+          <button
+            type="button"
+            onClick={resend}
+            disabled={resendBusy}
+            className="mt-3 min-h-10 border border-amber-300 bg-white px-4 py-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-amber-900 transition hover:border-amber-500 disabled:opacity-60"
+          >
+            {resendBusy ? "Sending…" : "Resend verification email"}
+          </button>
+          {resendMessage ? <p className="mt-2 text-[13px]">{resendMessage}</p> : null}
+        </div>
+      ) : null}
+
       {sellers.length > 0 ? (
         <div className="mt-8">
           <h2 className="font-display text-xl font-semibold text-midnight">Who is trading</h2>
@@ -101,6 +144,10 @@ export default function MarketBrowser() {
                 ) : null}
                 {seller.contact ? (
                   <p className="mt-2 break-words text-[13px] text-ink/65">{seller.contact}</p>
+                ) : signedIn ? (
+                  <p className="mt-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-amber-700">
+                    Verify your email to see the contact
+                  </p>
                 ) : (
                   <Link
                     href="/community/join"
@@ -147,6 +194,10 @@ export default function MarketBrowser() {
                 </p>
                 {listing.seller.contact ? (
                   <p className="mt-2 break-words text-[13px] text-ink/65">{listing.seller.contact}</p>
+                ) : signedIn ? (
+                  <p className="mt-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-amber-700">
+                    Verify your email to see the contact
+                  </p>
                 ) : (
                   <Link
                     href="/community/join"
@@ -161,9 +212,13 @@ export default function MarketBrowser() {
         </div>
       )}
 
-      {!signedIn && listings && listings.length > 0 ? (
+      {listings && listings.length > 0 ? (
         <p className="mt-6 text-xs text-ink/45">
-          Contacts are hidden until you sign in, so the house knows who is trading.
+          {signedIn && !verified
+            ? "Contacts stay hidden until your email is verified, so the house knows who is trading."
+            : !signedIn
+              ? "Contacts are hidden until you sign in and verify your email."
+              : "Contacts are shown to verified members of the community."}
         </p>
       ) : null}
     </section>

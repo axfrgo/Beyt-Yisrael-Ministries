@@ -149,8 +149,18 @@ CREATE TABLE IF NOT EXISTS members (
     password_hash TEXT NOT NULL,
     bio           TEXT NOT NULL DEFAULT '',
     avatar        TEXT NOT NULL DEFAULT '',
+    email_verified INTEGER NOT NULL DEFAULT 0,
+    email_verification_token TEXT NOT NULL DEFAULT '',
+    email_verification_sent_at TEXT NOT NULL DEFAULT '',
     created_at    TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS rate_limits (
+    key          TEXT PRIMARY KEY,
+    window_start INTEGER NOT NULL,
+    hits         INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_rate_limits_window ON rate_limits(window_start);
 
 CREATE TABLE IF NOT EXISTS member_posts (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -308,6 +318,8 @@ CREATE TABLE IF NOT EXISTS pledges (
     amount_cents INTEGER NOT NULL,
     note        TEXT NOT NULL DEFAULT '',
     status      TEXT NOT NULL DEFAULT 'pledged',
+    provider    TEXT NOT NULL DEFAULT 'manual',
+    provider_session_id TEXT NOT NULL DEFAULT '',
     created_at  TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_pledges_campaign ON pledges(campaign_id, created_at);
@@ -338,6 +350,8 @@ CREATE TABLE IF NOT EXISTS market_sellers (
     fee_status   TEXT NOT NULL DEFAULT 'active',
     fee_paid_through TEXT NOT NULL DEFAULT '',
     fee_started_at TEXT NOT NULL DEFAULT '',
+    stripe_customer_id TEXT NOT NULL DEFAULT '',
+    stripe_subscription_id TEXT NOT NULL DEFAULT '',
     created_at   TEXT NOT NULL,
     updated_at   TEXT
 );
@@ -367,6 +381,8 @@ CREATE TABLE IF NOT EXISTS market_fees (
     listing_id        INTEGER REFERENCES market_listings(id) ON DELETE SET NULL,
     status            TEXT NOT NULL DEFAULT 'due',
     note              TEXT NOT NULL DEFAULT '',
+    provider          TEXT NOT NULL DEFAULT 'manual',
+    provider_ref      TEXT NOT NULL DEFAULT '',
     created_at        TEXT NOT NULL,
     paid_at           TEXT
 );
@@ -661,6 +677,33 @@ def init_db() -> None:
                 ("fee_status", "TEXT NOT NULL DEFAULT 'active'"),
                 ("fee_paid_through", "TEXT NOT NULL DEFAULT ''"),
                 ("fee_started_at", "TEXT NOT NULL DEFAULT ''"),
+                ("stripe_customer_id", "TEXT NOT NULL DEFAULT ''"),
+                ("stripe_subscription_id", "TEXT NOT NULL DEFAULT ''"),
+            ],
+        )
+        _ensure_columns(
+            conn,
+            "members",
+            [
+                ("email_verified", "INTEGER NOT NULL DEFAULT 0"),
+                ("email_verification_token", "TEXT NOT NULL DEFAULT ''"),
+                ("email_verification_sent_at", "TEXT NOT NULL DEFAULT ''"),
+            ],
+        )
+        _ensure_columns(
+            conn,
+            "pledges",
+            [
+                ("provider", "TEXT NOT NULL DEFAULT 'manual'"),
+                ("provider_session_id", "TEXT NOT NULL DEFAULT ''"),
+            ],
+        )
+        _ensure_columns(
+            conn,
+            "market_fees",
+            [
+                ("provider", "TEXT NOT NULL DEFAULT 'manual'"),
+                ("provider_ref", "TEXT NOT NULL DEFAULT ''"),
             ],
         )
         conn.execute(

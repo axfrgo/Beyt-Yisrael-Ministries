@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { assetUrl, cn } from "@/lib/config";
+import { safeHref } from "@/lib/safeUrl";
 import type { Block, BlockData } from "@/lib/types";
 import { Ornament } from "./Ornament";
 
@@ -19,21 +20,22 @@ function Action({
   children: React.ReactNode;
   variant?: "gold" | "quiet" | "outline";
 }) {
-  if (!href) return null;
+  const target = safeHref(href);
+  if (!href || target === "#") return null;
   const className = variant === "gold" ? "btn-gold" : variant === "outline" ? "btn-outline" : "btn-quiet";
-  if (href.startsWith("/")) {
+  if (target.startsWith("/")) {
     return (
-      <Link href={href} className={className}>
+      <Link href={target} className={className}>
         {children}
       </Link>
     );
   }
   return (
     <a
-      href={href}
+      href={target}
       className={className}
-      target={href.startsWith("http") ? "_blank" : undefined}
-      rel={href.startsWith("http") ? "noreferrer noopener" : undefined}
+      target={target.startsWith("http") ? "_blank" : undefined}
+      rel={target.startsWith("http") ? "noreferrer noopener" : undefined}
     >
       {children}
     </a>
@@ -187,7 +189,7 @@ function Cards({ data }: { data: BlockData }) {
               <p className="mt-3 text-[15px] leading-relaxed text-ink/65">{item.body}</p>
               {item.href ? (
                 <Link
-                  href={item.href}
+                  href={safeHref(item.href)}
                   className="mt-4 inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-gold transition hover:text-midnight"
                 >
                   Learn more <span aria-hidden="true">→</span>

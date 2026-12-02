@@ -1076,7 +1076,7 @@ def campaign_admin_payload(db, campaign_id: int) -> dict:
     result = dict(row)
     totals = db.execute(
         "SELECT COUNT(*) AS supporters, COALESCE(SUM(amount_cents), 0) AS raised "
-        "FROM pledges WHERE campaign_id = ? AND status <> 'cancelled'",
+        "FROM pledges WHERE campaign_id = ? AND status NOT IN ('cancelled', 'pending')",
         (campaign_id,),
     ).fetchone()
     result["raised_cents"] = totals["raised"]
@@ -1362,8 +1362,8 @@ def add_monthly_market_fee(
         if payload.amount is not None
         else int(seller["monthly_amount_cents"])
     )
-    if amount_cents < 100:
-        raise HTTPException(status_code=400, detail="Monthly support must be at least $1.00.")
+    if not 300 <= amount_cents <= 500:
+        raise HTTPException(status_code=400, detail="Monthly support is $3 to $5 per month.")
     period = datetime.date.today().strftime("%Y-%m")
     existing = db.execute(
         "SELECT id FROM market_fees WHERE seller_id = ? AND kind = 'monthly' AND period = ?",

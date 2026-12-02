@@ -260,7 +260,7 @@ export default function AdminMarketPage() {
         <section className="admin-card p-5">
           <h2 className="font-display text-xl font-semibold text-slate-900">Market support</h2>
           <p className="mt-1 text-sm text-slate-500">
-            Monthly gifts of at least $1, or 5% of each recorded sale. Mark a gift paid only after it
+            Monthly gifts of $3 to $5, or 5% of each recorded sale. Mark a gift paid only after it
             has actually been received.
           </p>
           {fees.length === 0 ? (

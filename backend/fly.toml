@@ -7,6 +7,7 @@ primary_region = "iad"
 [env]
   BYM_MEDIA_DIR = "/var/media"
   BYM_COOKIE_SECURE = "1"
+  APP_ORIGIN = "https://beyt-yisrael.vercel.app"
   BYM_CORS_ORIGINS = "https://beyt-yisrael.vercel.app"
 
 [http_service]

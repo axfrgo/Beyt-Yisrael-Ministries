@@ -36,8 +36,16 @@ from .auth import (
     verify_password,
 )
 from .db import MEDIA_DIR, get_db, utcnow
+from .payments import (
+    MONTHLY_MAX_CENTS,
+    MONTHLY_MIN_CENTS,
+    donation_checkout as create_donation_checkout,
+    monthly_checkout as create_monthly_checkout,
+    stripe_configured,
+)
 from .rate_limit import enforce, limited
 from .uploads import read_upload
+from .verification import issue_verification, mark_verified, verify_token
 
 router = APIRouter(prefix="/api/community", tags=["community"])
 
@@ -61,6 +69,7 @@ def public_member(row: sqlite3.Row) -> dict:
         "username": row["username"],
         "bio": row["bio"] or "",
         "avatar": row["avatar"] or "",
+        "email_verified": bool(row["email_verified"]),
         "joined": when_label(row["created_at"]).split(" at ")[0],
     }
 
@@ -302,7 +311,12 @@ def register(
     sign_in(response, dict(row))
     log_event(db, cursor.lastrowid, "sign_up", "/community/join", username)
     db.commit()
-    return {"member": public_member(row)}
+    sent = issue_verification(db, dict(row))
+    return {
+        "member": public_member(row),
+        "verification_required": True,
+        "verification_sent": sent,
+    }
 
 
 class MemberLoginIn(BaseModel):
@@ -341,6 +355,38 @@ def member_login(
 def member_logout(response: Response) -> dict:
     response.delete_cookie(MEMBER_COOKIE, path="/")
     return {"ok": True}
+
+
+class VerifyEmailIn(BaseModel):
+    token: str = Field(min_length=10, max_length=300)
+
+
+@router.post("/email/verify")
+def verify_email(
+    payload: VerifyEmailIn, request: Request, db=Depends(get_db)
+) -> dict:
+    enforce(request, "email-verify", 20, 3600, "That is several verification attempts. Try again later.")
+    row = verify_token(db, payload.token)
+    if row is None:
+        raise HTTPException(
+            status_code=400,
+            detail="That verification link is invalid or has expired. Ask for a new one.",
+        )
+    mark_verified(db, row["id"])
+    updated = db.execute("SELECT * FROM members WHERE id = ?", (row["id"],)).fetchone()
+    return {"member": public_member(updated), "verified": True}
+
+
+@router.post("/email/resend")
+def resend_verification(
+    request: Request, member=Depends(current_member), db=Depends(get_db)
+) -> dict:
+    enforce(request, "email-resend", 3, 3600, "That is several verification emails. Try again later.")
+    row = db.execute("SELECT * FROM members WHERE id = ?", (member["id"],)).fetchone()
+    if row["email_verified"]:
+        return {"sent": False, "already_verified": True}
+    sent = issue_verification(db, dict(row))
+    return {"sent": sent, "already_verified": False}
 
 
 @router.get("/me")
@@ -1261,6 +1307,7 @@ def listing_dict(row, contact: str = "") -> dict:
 @router.get("/market")
 def market(request: Request, kind: str = "all", db=Depends(get_db)) -> dict:
     viewer = optional_member(request)
+    contact_visible = bool(viewer and viewer.get("email_verified"))
     query = (
         "SELECT l.*, s.display_name, s.location, s.contact, s.approved, "
         "s.fee_plan, s.fee_status, s.fee_paid_through, m.username "
@@ -1286,7 +1333,7 @@ def market(request: Request, kind: str = "all", db=Depends(get_db)) -> dict:
         if market_fee_current(row)
     ]
     return {
-        "listings": [listing_dict(row, row["contact"] if viewer else "") for row in rows],
+        "listings": [listing_dict(row, row["contact"] if contact_visible else "") for row in rows],
         "sellers": [
             {
                 "display_name": row["display_name"],
@@ -1294,11 +1341,13 @@ def market(request: Request, kind: str = "all", db=Depends(get_db)) -> dict:
                 "bio": row["bio"],
                 "looking_for": row["looking_for"],
                 "location": row["location"],
-                "contact": row["contact"] if viewer else "",
+                "contact": row["contact"] if contact_visible else "",
             }
             for row in sellers
         ],
         "signed_in": bool(viewer),
+        "viewer_verified": contact_visible,
+        "verification_required": bool(viewer and not contact_visible),
     }
 
 
@@ -1365,7 +1414,11 @@ def seller_payload(db, member_id: int) -> dict | None:
 @router.get("/market/me")
 def market_me(member=Depends(current_member), db=Depends(get_db)) -> dict:
     seller = seller_payload(db, member["id"])
-    if seller and seller["fee_plan"] == "monthly" and seller["monthly_amount_cents"] >= 100:
+    if (
+        seller
+        and seller["fee_plan"] == "monthly"
+        and MONTHLY_MIN_CENTS <= seller["monthly_amount_cents"] <= MONTHLY_MAX_CENTS
+    ):
         ensure_monthly_fee(db, seller["id"], seller["monthly_amount_cents"])
         db.commit()
         seller = seller_payload(db, member["id"])
@@ -1379,10 +1432,10 @@ def save_market_profile(
     enforce(request, "market-profile", 10, 3600, "That is several profile saves. Try again later.")
     plan = payload.fee_plan if payload.fee_plan in MARKET_FEE_PLANS else "monthly"
     amount_cents = int(round(payload.monthly_amount * 100)) if plan == "monthly" else 0
-    if plan == "monthly" and amount_cents < 100:
+    if plan == "monthly" and not MONTHLY_MIN_CENTS <= amount_cents <= MONTHLY_MAX_CENTS:
         raise HTTPException(
             status_code=400,
-            detail="Monthly market support must be at least $1.00.",
+            detail="Monthly market support is $3 to $5 per month.",
         )
 
     values = (
@@ -1595,6 +1648,55 @@ def update_listing(
     return {"seller": seller_payload(db, member["id"])}
 
 
+@router.get("/payments/status")
+def payment_status() -> dict:
+    """Tell the browser which providers are ready without exposing any keys."""
+    return {"stripe": stripe_configured(), "paypal": False}
+
+
+@router.post("/market/subscription")
+def market_subscription(member=Depends(current_member), db=Depends(get_db)) -> dict:
+    if not member.get("email_verified"):
+        raise HTTPException(
+            status_code=403,
+            detail="Verify your email before setting up monthly card support.",
+        )
+    seller = db.execute(
+        "SELECT id, fee_plan, monthly_amount_cents, stripe_subscription_id "
+        "FROM market_sellers WHERE member_id = ?",
+        (member["id"],),
+    ).fetchone()
+    if seller is None:
+        raise HTTPException(status_code=400, detail="Create your seller profile first.")
+    if seller["fee_plan"] != "monthly":
+        raise HTTPException(
+            status_code=400,
+            detail="Choose the monthly support plan before setting up card giving.",
+        )
+    if seller["stripe_subscription_id"]:
+        raise HTTPException(
+            status_code=400,
+            detail="Card support is already set up for this stall.",
+        )
+    amount = max(
+        MONTHLY_MIN_CENTS,
+        min(MONTHLY_MAX_CENTS, int(seller["monthly_amount_cents"] or MONTHLY_MIN_CENTS)),
+    )
+    if int(seller["monthly_amount_cents"] or 0) != amount:
+        db.execute(
+            "UPDATE market_sellers SET monthly_amount_cents = ?, updated_at = ? WHERE id = ?",
+            (amount, utcnow(), seller["id"]),
+        )
+        ensure_monthly_fee(db, seller["id"], amount)
+        db.commit()
+    url = create_monthly_checkout(
+        seller_id=seller["id"],
+        member_email=member["email"],
+        amount_cents=amount,
+    )
+    return {"url": url}
+
+
 @router.delete("/market/listings/{listing_id}")
 def remove_listing(
     listing_id: int, member=Depends(current_member), db=Depends(get_db)
@@ -1619,12 +1721,13 @@ CAMPAIGN_KINDS = ("project", "fundraiser", "offering")
 def campaign_dict(db, row) -> dict:
     raised = db.execute(
         "SELECT COALESCE(SUM(amount_cents), 0) FROM pledges "
-        "WHERE campaign_id = ? AND status <> 'cancelled'",
+        "WHERE campaign_id = ? AND status NOT IN ('cancelled', 'pending')",
         (row["id"],),
     ).fetchone()[0]
     supporters = count(
         db,
-        "SELECT COUNT(*) FROM pledges WHERE campaign_id = ? AND status <> 'cancelled'",
+        "SELECT COUNT(*) FROM pledges WHERE campaign_id = ? "
+        "AND status NOT IN ('cancelled', 'pending')",
         (row["id"],),
     )
     goal = row["goal_cents"] or 0
@@ -1725,11 +1828,72 @@ def add_pledge(
     }
 
 
+@router.post("/campaigns/{slug}/checkout")
+def campaign_checkout(
+    slug: str, payload: PledgeIn, request: Request, db=Depends(get_db)
+) -> dict:
+    row = db.execute(
+        "SELECT * FROM campaigns WHERE slug = ? AND published = 1", (slug,)
+    ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="That fund is not open.")
+    if not stripe_configured():
+        raise HTTPException(
+            status_code=503,
+            detail="Card giving is not open yet. Use the pledge form and the ministry will follow up.",
+        )
+    enforce(
+        request,
+        "checkout-10m",
+        5,
+        600,
+        "That is several checkout attempts in a short time. Wait a few minutes.",
+        global_limit=30,
+    )
+    if payload.website.strip():
+        return {"url": "", "ok": True}
+
+    viewer = optional_member(request)
+    name = payload.name.strip() or (viewer["name"] if viewer else "")
+    if len(name) < 2:
+        raise HTTPException(status_code=400, detail="Tell us who is giving.")
+    email = payload.email.strip()
+    if email and ("@" not in email or "." not in email.split("@")[-1]):
+        raise HTTPException(status_code=400, detail="That email address does not look right.")
+    cents = int(round(payload.amount * 100))
+    if cents < 100:
+        raise HTTPException(status_code=400, detail="The smallest gift is $1.00.")
+
+    cursor = db.execute(
+        "INSERT INTO pledges (campaign_id, member_id, name, email, amount_cents, note, "
+        "status, provider, created_at) VALUES (?, ?, ?, ?, ?, ?, 'pending', 'stripe', ?)",
+        (
+            row["id"],
+            viewer["id"] if viewer else None,
+            name,
+            email,
+            cents,
+            payload.note.strip(),
+            utcnow(),
+        ),
+    )
+    db.commit()
+    url = create_donation_checkout(
+        pledge_id=int(cursor.lastrowid),
+        campaign_title=row["title"],
+        amount_cents=cents,
+        name=name,
+        email=email,
+        note=payload.note.strip(),
+    )
+    return {"url": url, "pledge_id": cursor.lastrowid}
+
+
 @router.get("/gifts/me")
 def my_gifts(member=Depends(current_member), db=Depends(get_db)) -> dict:
     row = db.execute(
         "SELECT COUNT(*) AS c, COALESCE(SUM(amount_cents), 0) AS total, MAX(created_at) AS last "
-        "FROM pledges WHERE member_id = ? AND status <> 'cancelled'",
+        "FROM pledges WHERE member_id = ? AND status NOT IN ('cancelled', 'pending')",
         (member["id"],),
     ).fetchone()
     return {"count": row["c"], "total_cents": row["total"], "last_gift_at": row["last"] or ""}
