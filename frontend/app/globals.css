@@ -1,0 +1,269 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --c-primary: 23 31 54;
+  --c-primary-dark: 15 20 36;
+  --c-accent: 181 139 70;
+  --c-accent-soft: 236 223 194;
+  --c-paper: 250 246 238;
+  --c-ink: 32 36 47;
+}
+
+html {
+  scroll-behavior: smooth;
+  -webkit-text-size-adjust: 100%;
+}
+
+@media (max-width: 767px) {
+  /* 16px inputs stop iOS from zooming the whole page when a field is focused. */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+
+  /* Give phone users a full touch target for native pickers and text fields. */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="range"]),
+  select,
+  textarea {
+    min-height: 2.5rem;
+  }
+
+  .admin-btn,
+  .admin-btn-primary,
+  .admin-btn-gold,
+  .admin-btn-quiet {
+    min-height: 40px;
+  }
+}
+
+/* The thinnest bar that is still visible: 2px, gold, quiet until hover. This
+   also covers the page, the phone menu and any panel that scrolls. */
+::-webkit-scrollbar {
+  width: 2px;
+  height: 2px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgb(var(--c-accent) / 0.5);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgb(var(--c-accent) / 0.75);
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Firefox has no ::-webkit-scrollbar and "thin" is its narrowest visible bar.
+   The support query keeps this from overriding the 2px bar in Chromium. */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(var(--c-accent) / 0.5) transparent;
+  }
+}
+
+/* Grid items may contain long unbroken copy or nowrap labels. Allowing them to
+   shrink keeps a single-column phone layout from widening the whole page. */
+.grid > * {
+  min-width: 0;
+}
+
+body {
+  background-color: rgb(var(--c-paper));
+  color: rgb(var(--c-ink));
+  min-height: 100dvh;
+  overflow-x: clip;
+  overscroll-behavior-y: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+@supports (padding: max(0px)) {
+  .safe-top {
+    padding-top: max(0px, env(safe-area-inset-top));
+  }
+
+  .safe-bottom {
+    padding-bottom: max(0px, env(safe-area-inset-bottom));
+  }
+
+  .safe-x {
+    padding-left: max(0px, env(safe-area-inset-left));
+    padding-right: max(0px, env(safe-area-inset-right));
+  }
+}
+
+::selection {
+  background: rgb(var(--c-accent-soft));
+  color: rgb(var(--c-primary-dark));
+}
+
+a,
+button,
+input,
+select,
+textarea {
+  -webkit-tap-highlight-color: transparent;
+}
+
+@layer components {
+  .container-page {
+    @apply mx-auto w-full max-w-6xl px-5 sm:px-8;
+  }
+
+  .container-narrow {
+    @apply mx-auto w-full max-w-3xl px-5 sm:px-8;
+  }
+
+  .eyebrow {
+    @apply text-[11px] font-semibold uppercase tracking-widest text-gold;
+  }
+
+  .display {
+    @apply font-display font-semibold;
+    letter-spacing: -0.015em;
+  }
+
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 px-6 py-3.5 text-[11.5px] font-semibold uppercase tracking-widest transition-colors duration-200;
+  }
+
+  .btn-gold {
+    @apply inline-flex items-center justify-center gap-2 px-6 py-3.5 text-[11.5px] font-semibold uppercase tracking-widest transition-colors duration-200 bg-gold text-[#151a2b] hover:bg-[#c69c55];
+  }
+
+  .btn-outline {
+    @apply inline-flex items-center justify-center gap-2 px-6 py-3.5 text-[11.5px] font-semibold uppercase tracking-widest transition-colors duration-200 border border-white/35 text-white hover:border-gold hover:text-gold-soft;
+  }
+
+  .btn-dark {
+    @apply inline-flex items-center justify-center gap-2 px-6 py-3.5 text-[11.5px] font-semibold uppercase tracking-widest transition-colors duration-200 bg-midnight text-parchment hover:bg-midnight-deep;
+  }
+
+  .btn-quiet {
+    @apply inline-flex items-center justify-center gap-2 px-6 py-3.5 text-[11.5px] font-semibold uppercase tracking-widest transition-colors duration-200 border border-ink/15 text-ink hover:border-gold hover:text-midnight;
+  }
+
+  .hairline {
+    @apply h-px w-full bg-ink/10;
+  }
+
+  .prose-body p {
+    @apply mb-6 text-[17px] leading-[1.85] text-ink/75;
+  }
+
+  .prose-body p:last-child {
+    @apply mb-0;
+  }
+
+  .drop-cap::first-letter {
+    float: left;
+    font-family: var(--font-display), Georgia, serif;
+    font-size: 4.4rem;
+    line-height: 0.78;
+    padding-right: 0.55rem;
+    padding-top: 0.45rem;
+    color: rgb(var(--c-accent));
+    font-weight: 600;
+  }
+
+  .field-label {
+    @apply mb-1.5 block text-[11px] font-semibold uppercase tracking-widest text-ink/50;
+  }
+
+  .field-input {
+    @apply w-full border border-ink/15 bg-white/70 px-3.5 py-2.5 text-sm text-ink outline-none transition focus:border-gold focus:bg-white;
+  }
+
+  .admin-input {
+    @apply w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 shadow-sm outline-none transition focus:border-slate-500 focus:ring-2 focus:ring-slate-200;
+  }
+
+  .admin-label {
+    @apply mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-500;
+  }
+
+  .admin-btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-md px-3.5 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .admin-btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-md px-3.5 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50 bg-midnight text-white hover:bg-midnight-deep;
+  }
+
+  .admin-btn-gold {
+    @apply inline-flex items-center justify-center gap-2 rounded-md px-3.5 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50 bg-gold text-[#151a2b] hover:brightness-95;
+  }
+
+  .admin-btn-quiet {
+    @apply inline-flex items-center justify-center gap-2 rounded-md px-3.5 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50;
+  }
+
+  .admin-card {
+    @apply rounded-xl border border-slate-200 bg-white shadow-sm;
+  }
+}
+
+.hero-scrim {
+  background: linear-gradient(
+    180deg,
+    rgba(15, 20, 36, 0.62) 0%,
+    rgba(15, 20, 36, 0.34) 38%,
+    rgba(15, 20, 36, 0.88) 100%
+  );
+}
+
+.scripture-text {
+  font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+}
+
+.verse-number {
+  font-family: var(--font-sans), system-ui, sans-serif;
+  font-size: 0.6em;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  vertical-align: super;
+  margin-right: 0.34em;
+  color: rgb(var(--c-accent));
+  user-select: none;
+}
+
+.reader-sans {
+  font-family: var(--font-sans), system-ui, sans-serif !important;
+}
+
+.reader-sans .verse-number {
+  vertical-align: baseline;
+  font-size: 0.72em;
+}
+
+.search-mark {
+  background: rgb(var(--c-accent-soft));
+  color: rgb(var(--c-primary-dark));
+  padding: 0 0.1em;
+  border-radius: 2px;
+}
+
+.article-fade {
+  animation: article-fade 0.5s ease both;
+}
+
+@keyframes article-fade {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}

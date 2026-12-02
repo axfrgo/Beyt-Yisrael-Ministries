@@ -1,0 +1,36 @@
+.freebuff/
+*.log
+.seed.log
+.tsc*.log
+frontend/tsconfig.tsbuildinfo
+supabase/.temp/
+
+# Python
+backend/.venv/
+__pycache__/
+*.py[cod]
+backend/data/site.db
+backend/data/site.db-*
+backend/data/jwt_secret
+backend/data/scripture.json
+
+# Uploaded media is runtime data, not source.
+backend/media/*
+!backend/media/.gitkeep
+
+# Node / Next.js
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/.vercel/
+
+# Environment files
+.env
+.env.local
+.env.*.local
+backend/.env
+frontend/.env
+frontend/.env.local
+
+# Hosting
+.vercel/

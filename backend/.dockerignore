@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.py[cod]
+.env
+data/site.db
+data/site.db-*
+data/jwt_secret
+data/scripture.json
+media/
