@@ -101,9 +101,8 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
         <div className="admin-card max-w-md px-8 py-10 text-center">
           <p className="font-display text-2xl text-slate-900">Cannot reach the ministry API</p>
           <p className="mt-3 text-sm text-slate-500">
-            The admin panel needs the Python backend at{" "}
-            <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">127.0.0.1:8000</code>. Start it, then
-            reload this page.
+            The admin panel cannot reach the ministry API. Check that the backend is running and that
+            the frontend has the right backend address, then reload this page.
           </p>
           <div className="mt-6 flex justify-center gap-2">
             <button type="button" onClick={() => window.location.reload()} className="admin-btn-primary">

@@ -18,9 +18,9 @@ from .bible import lookup_reference, slugify
 from .db import DATA_DIR, MEDIA_DIR, SEED_ASSETS_DIR, connect, init_db, is_postgres, utcnow
 
 DEFAULT_ADMIN_EMAIL = os.environ.get("BYM_ADMIN_EMAIL", "admin@beytyisrael.org")
-DEFAULT_ADMIN_PASSWORD = os.environ.get("BYM_ADMIN_PASSWORD", "BeytYisrael!2026")
+DEFAULT_ADMIN_PASSWORD = os.environ.get("BYM_ADMIN_PASSWORD", "").strip()
 DEFAULT_MEMBER_EMAIL = os.environ.get("BYM_MEMBER_EMAIL", "community@beytyisrael.org")
-DEFAULT_MEMBER_PASSWORD = os.environ.get("BYM_MEMBER_PASSWORD", "Shalom!2026")
+DEFAULT_MEMBER_PASSWORD = os.environ.get("BYM_MEMBER_PASSWORD", "").strip()
 
 SEED_MEDIA = [
     ("bym-emblem.jpg", "bym-emblem.jpg", "Beyt Yisrael Ministries emblem"),
@@ -689,6 +689,9 @@ def seed_events(conn: sqlite3.Connection) -> None:
 def seed_admin(conn: sqlite3.Connection) -> None:
     if conn.execute("SELECT COUNT(*) AS c FROM admin_users").fetchone()["c"] > 0:
         return
+    if not DEFAULT_ADMIN_PASSWORD:
+        print("BYM_ADMIN_PASSWORD is not set; skipping the first admin account.")
+        return
     conn.execute(
         "INSERT INTO admin_users (email, name, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)",
         (
@@ -705,6 +708,9 @@ def seed_admin(conn: sqlite3.Connection) -> None:
 def seed_community(conn: sqlite3.Connection) -> None:
     """A first public profile and welcome post, so the community is not empty."""
     if conn.execute("SELECT COUNT(*) AS c FROM members").fetchone()["c"] > 0:
+        return
+    if not DEFAULT_MEMBER_PASSWORD:
+        print("BYM_MEMBER_PASSWORD is not set; skipping the first community account.")
         return
     now = utcnow()
     cursor = conn.execute(
@@ -930,6 +936,21 @@ CAMPAIGNS = [
             "pledges; this page does not create an automatic monthly charge."
         ),
     },
+    {
+        "title": "Community market upkeep",
+        "kind": "fundraiser",
+        "goal": 0,
+        "summary": (
+            "The monthly gifts and 5% sale contributions that keep the community market running."
+        ),
+        "body": (
+            "The market belongs to the house. A seller may support it with a monthly gift of $1 "
+            "or more, or with 5% of each recorded sale. This fund receives those gifts and the "
+            "market's share of sales; it covers hosting, payment processing and the quiet work of "
+            "keeping the stalls open. Gifts are recorded as pledges until the ministry confirms "
+            "how they were sent."
+        ),
+    },
 ]
 
 
@@ -961,7 +982,7 @@ def seed_campaigns(conn: sqlite3.Connection) -> None:
     if count == 0:
         for position, campaign in enumerate(CAMPAIGNS, start=1):
             insert_campaign(conn, campaign, position, now)
-        meta_set(conn, "campaigns.seed_revision", "3")
+        meta_set(conn, "campaigns.seed_revision", "4")
         conn.commit()
         return
 
@@ -1001,6 +1022,18 @@ def seed_campaigns(conn: sqlite3.Connection) -> None:
         ).fetchone():
             insert_campaign(conn, upkeep, count + 1, now)
         meta_set(conn, "campaigns.seed_revision", "3")
+        conn.commit()
+
+    if revision < 4:
+        market = next(
+            (campaign for campaign in CAMPAIGNS if campaign["title"] == "Community market upkeep"),
+            None,
+        )
+        if market and not conn.execute(
+            "SELECT 1 FROM campaigns WHERE slug = ?", (slugify(market["title"]),)
+        ).fetchone():
+            insert_campaign(conn, market, count + 1, now)
+        meta_set(conn, "campaigns.seed_revision", "4")
         conn.commit()
 
 

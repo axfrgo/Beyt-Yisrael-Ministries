@@ -30,6 +30,19 @@ export type MarketSeller = {
   contact: string;
 };
 
+export type MarketFee = {
+  id: number;
+  kind: "monthly" | "royalty";
+  period: string;
+  amount_cents: number;
+  sale_amount_cents: number;
+  listing_id: number | null;
+  status: string;
+  note: string;
+  created_at: string;
+  paid_at: string | null;
+};
+
 export type SellerProfile = {
   id: number;
   display_name: string;
@@ -39,6 +52,12 @@ export type SellerProfile = {
   contact: string;
   approved: boolean;
   username: string;
+  fee_plan: "monthly" | "royalty";
+  monthly_amount_cents: number;
+  fee_status: string;
+  fee_paid_through: string;
+  fee_current: boolean;
+  fees: MarketFee[];
   listings: MarketListing[];
 };
 
@@ -64,6 +83,8 @@ export const marketApi = {
     looking_for: string;
     location: string;
     contact: string;
+    fee_plan: "monthly" | "royalty";
+    monthly_amount: number;
   }) {
     return communityRequest<{ seller: SellerProfile }>("/market/profile", {
       method: "POST",
@@ -103,5 +124,11 @@ export const marketApi = {
   },
   deleteListing(id: number) {
     return communityRequest<{ ok: boolean }>(`/market/listings/${id}`, { method: "DELETE" });
+  },
+  recordSale(payload: { listing_id: number | null; amount: number; note: string }) {
+    return communityRequest<{ fee: MarketFee; seller: SellerProfile }>("/market/sales", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
   },
 };

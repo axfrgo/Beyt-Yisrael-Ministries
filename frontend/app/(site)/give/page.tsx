@@ -9,8 +9,12 @@ export const metadata: Metadata = {
     "Community projects, fundraisers and the Shabbat and Regalim offerings for Beyt Yisrael Ministries.",
 };
 
-export default async function GivePage() {
-  const campaigns = await getCampaigns();
+export default async function GivePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ fund?: string }>;
+}) {
+  const [campaigns, params] = await Promise.all([getCampaigns(), searchParams]);
 
   return (
     <>
@@ -19,7 +23,7 @@ export default async function GivePage() {
         title="Build the house together"
         subtitle="The Sabbath offering, the three times of the year, the care of households in need, and the projects the community chooses together. Give with a willing heart."
       />
-      <GivingPanel initialCampaigns={campaigns} />
+      <GivingPanel initialCampaigns={campaigns} initialFund={params.fund} />
 
       <section className="border-t border-ink/10 bg-white">
         <div className="container-page grid gap-8 py-12 sm:grid-cols-3 sm:py-14">

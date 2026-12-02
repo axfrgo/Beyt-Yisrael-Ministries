@@ -46,7 +46,8 @@ export default function MarketBrowser() {
         <div>
           <p className="font-display text-lg font-semibold text-midnight">Have something to sell?</p>
           <p className="mt-1 text-sm text-ink/55">
-            Sign in, open a seller profile, and the elders approve it before your listings appear.
+            Sign in, choose a monthly gift of $1 or more or a 5% share of sales, and the elders approve
+            your profile before listings appear.
           </p>
         </div>
         <Link href="/market/account" className="btn-dark px-5 py-3">

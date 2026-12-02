@@ -14,10 +14,31 @@ type AdminSeller = {
   location: string;
   contact: string;
   approved: number;
+  fee_plan: "monthly" | "royalty";
+  monthly_amount_cents: number;
+  fee_status: string;
+  fee_paid_through: string;
+  fees_due_cents: number;
   created_at: string;
   username: string;
   email: string;
   active_listings: number;
+};
+
+type AdminFee = {
+  id: number;
+  seller_id: number;
+  kind: "monthly" | "royalty";
+  period: string;
+  amount_cents: number;
+  sale_amount_cents: number;
+  status: string;
+  note: string;
+  created_at: string;
+  paid_at: string | null;
+  display_name: string;
+  username: string;
+  email: string;
 };
 
 type AdminListing = {
@@ -37,18 +58,21 @@ type AdminListing = {
 export default function AdminMarketPage() {
   const [sellers, setSellers] = useState<AdminSeller[] | null>(null);
   const [listings, setListings] = useState<AdminListing[]>([]);
+  const [fees, setFees] = useState<AdminFee[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = async () => {
     try {
-      const [people, goods] = await Promise.all([
+      const [people, goods, charges] = await Promise.all([
         adminFetch<AdminSeller[]>("/market/sellers"),
         adminFetch<AdminListing[]>("/market/listings"),
+        adminFetch<AdminFee[]>("/market/fees"),
       ]);
       setSellers(people);
       setListings(goods);
+      setFees(charges);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load the market.");
     }
@@ -69,6 +93,38 @@ export default function AdminMarketPage() {
       setSaved(`${seller.display_name} ${approved ? "approved" : "suspended"}.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not change the approval.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const setFeeStatus = async (fee: AdminFee, status: string) => {
+    setBusy(true);
+    try {
+      await adminFetch(`/market/fees/${fee.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status }),
+      });
+      await load();
+      setSaved(`${fee.display_name}'s ${fee.kind} fee marked ${status}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not change the fee.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const addMonthlyFee = async (seller: AdminSeller) => {
+    setBusy(true);
+    try {
+      await adminFetch(`/market/sellers/${seller.id}/monthly-fee`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      await load();
+      setSaved(`This month's market support was added for ${seller.display_name}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not add the monthly fee.");
     } finally {
       setBusy(false);
     }
@@ -154,6 +210,13 @@ export default function AdminMarketPage() {
                       {seller.email}
                       {seller.location ? ` · ${seller.location}` : ""} · {seller.active_listings} active listings
                     </p>
+                    <p className="mt-1 text-xs text-slate-500">
+                      {seller.fee_plan === "monthly"
+                        ? `Monthly $${(seller.monthly_amount_cents / 100).toFixed(2)} · ${seller.fee_status}`
+                        : "5% of each sale"}
+                      {seller.fee_paid_through ? ` · paid through ${seller.fee_paid_through}` : ""}
+                      {seller.fees_due_cents ? ` · ${price(seller.fees_due_cents)} due` : ""}
+                    </p>
                     {seller.bio ? <p className="mt-1 text-sm text-slate-600">{seller.bio}</p> : null}
                     {seller.looking_for ? (
                       <p className="mt-1 text-xs text-slate-500">Looking for: {seller.looking_for}</p>
@@ -169,6 +232,16 @@ export default function AdminMarketPage() {
                     >
                       {seller.approved ? "Approved" : "Waiting"}
                     </span>
+                    {seller.fee_plan === "monthly" ? (
+                      <button
+                        type="button"
+                        onClick={() => addMonthlyFee(seller)}
+                        disabled={busy}
+                        className="admin-btn-quiet"
+                      >
+                        Add this month
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       onClick={() => setApproval(seller, !seller.approved)}
@@ -177,6 +250,65 @@ export default function AdminMarketPage() {
                     >
                       {seller.approved ? "Suspend" : "Approve"}
                     </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section className="admin-card p-5">
+          <h2 className="font-display text-xl font-semibold text-slate-900">Market support</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Monthly gifts of at least $1, or 5% of each recorded sale. Mark a gift paid only after it
+            has actually been received.
+          </p>
+          {fees.length === 0 ? (
+            <p className="mt-3 text-sm text-slate-500">No market support has been recorded yet.</p>
+          ) : (
+            <ul className="mt-4 space-y-3">
+              {fees.map((fee) => (
+                <li
+                  key={fee.id}
+                  className="flex flex-wrap items-start justify-between gap-3 border border-slate-200 p-4"
+                >
+                  <div>
+                    <p className="font-medium text-slate-900">
+                      {fee.display_name}{" "}
+                      <span className="text-xs text-slate-400">@{fee.username}</span>
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      {fee.kind === "monthly" ? `Monthly ${fee.period}` : "5% sale contribution"}
+                      {fee.sale_amount_cents ? ` · sale ${price(fee.sale_amount_cents)}` : ""}
+                      {fee.note ? ` · ${fee.note}` : ""}
+                    </p>
+                    <p className="text-xs text-slate-400">{fee.email}</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="text-sm font-semibold text-slate-900">{price(fee.amount_cents)}</span>
+                    <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+                      {fee.status}
+                    </span>
+                    {fee.status !== "paid" ? (
+                      <button
+                        type="button"
+                        onClick={() => setFeeStatus(fee, "paid")}
+                        disabled={busy}
+                        className="admin-btn-primary px-3 py-2 text-xs"
+                      >
+                        Mark paid
+                      </button>
+                    ) : null}
+                    {fee.status !== "waived" ? (
+                      <button
+                        type="button"
+                        onClick={() => setFeeStatus(fee, "waived")}
+                        disabled={busy}
+                        className="admin-btn-quiet px-3 py-2 text-xs"
+                      >
+                        Waive
+                      </button>
+                    ) : null}
                   </div>
                 </li>
               ))}

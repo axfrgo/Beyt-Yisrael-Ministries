@@ -5,12 +5,22 @@ import { KIND_LABELS, dayLabel, givingApi, money, type Campaign } from "@/lib/gi
 
 const PRESETS = [18, 36, 54, 100];
 
-export default function GivingPanel({ initialCampaigns = [] }: { initialCampaigns?: Campaign[] }) {
+export default function GivingPanel({
+  initialCampaigns = [],
+  initialFund = "",
+}: {
+  initialCampaigns?: Campaign[];
+  initialFund?: string;
+}) {
   const [campaigns, setCampaigns] = useState<Campaign[] | null>(
     initialCampaigns.length ? initialCampaigns : null,
   );
   const [error, setError] = useState<string | null>(null);
-  const [slug, setSlug] = useState(initialCampaigns[0]?.slug || "");
+  const [slug, setSlug] = useState(
+    (initialFund && initialCampaigns.some((campaign) => campaign.slug === initialFund)
+      ? initialFund
+      : initialCampaigns[0]?.slug) || "",
+  );
   const [amount, setAmount] = useState("36");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -27,7 +37,14 @@ export default function GivingPanel({ initialCampaigns = [] }: { initialCampaign
       .then((data) => {
         if (!active) return;
         setCampaigns(data.campaigns);
-        setSlug((current) => current || data.campaigns[0]?.slug || "");
+        setSlug(
+          (current) =>
+            current ||
+            (initialFund && data.campaigns.some((campaign) => campaign.slug === initialFund)
+              ? initialFund
+              : data.campaigns[0]?.slug) ||
+            "",
+        );
       })
       .catch((err) => {
         if (active) setError(err instanceof Error ? err.message : "Could not load the funds.");
@@ -35,7 +52,7 @@ export default function GivingPanel({ initialCampaigns = [] }: { initialCampaign
     return () => {
       active = false;
     };
-  }, [initialCampaigns]);
+  }, [initialCampaigns, initialFund]);
 
   const chosen = campaigns?.find((campaign) => campaign.slug === slug) || null;
 

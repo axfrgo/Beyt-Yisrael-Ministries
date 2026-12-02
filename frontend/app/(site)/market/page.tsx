@@ -14,7 +14,7 @@ export default function MarketPage() {
       <PageHero
         kicker="Community market"
         title="Trade within the house"
-        subtitle="Approved members sell what they make and offer what they do, and say what they are looking for. Every seller is known to the community, and every trade is between brothers and sisters."
+        subtitle="Approved members sell what they make and offer what they do, and say what they are looking for. Every seller supports the market with a monthly gift of $1 or more, or a 5% share of each sale, and every trade is between brothers and sisters."
       />
       <MarketBrowser />
     </>

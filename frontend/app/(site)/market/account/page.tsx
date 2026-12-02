@@ -47,7 +47,10 @@ export default function MarketAccountPage() {
     location: "",
     contact: "",
   });
+  const [feePlan, setFeePlan] = useState<"monthly" | "royalty">("monthly");
+  const [monthlyAmount, setMonthlyAmount] = useState("1");
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
+  const [saleDraft, setSaleDraft] = useState({ listing_id: "", amount: "", note: "" });
   const [editing, setEditing] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
@@ -77,6 +80,10 @@ export default function MarketAccountPage() {
               }
             : { display_name: signedInName, bio: "", looking_for: "", location: "", contact: "" },
         );
+        setFeePlan(found?.fee_plan || "monthly");
+        setMonthlyAmount(
+          found ? String(Math.max(1, found.monthly_amount_cents / 100)) : "1",
+        );
       })
       .catch(() => setSignedIn(false))
       .finally(() => setLoading(false));
@@ -88,7 +95,11 @@ export default function MarketAccountPage() {
     setBusy(true);
     setError(null);
     try {
-      const data = await marketApi.saveProfile(profile);
+      const data = await marketApi.saveProfile({
+        ...profile,
+        fee_plan: feePlan,
+        monthly_amount: Number(monthlyAmount) || 0,
+      });
       setSeller(data.seller);
       setSaved(data.seller.approved ? "Profile saved." : "Profile sent. The elders review it before your listings appear.");
     } catch (err) {
@@ -118,6 +129,32 @@ export default function MarketAccountPage() {
       setSaved(editing ? "Listing updated." : "Listing added to the market.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the listing.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitSale = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    const amount = Number(saleDraft.amount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setError("Enter the sale amount before recording it.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const data = await marketApi.recordSale({
+        listing_id: saleDraft.listing_id ? Number(saleDraft.listing_id) : null,
+        amount,
+        note: saleDraft.note,
+      });
+      setSeller(data.seller);
+      setSaleDraft({ listing_id: "", amount: "", note: "" });
+      setSaved(`Sale recorded. The 5% market fee is ${price(data.fee.amount_cents)}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not record the sale.");
     } finally {
       setBusy(false);
     }
@@ -203,6 +240,84 @@ export default function MarketAccountPage() {
                   You are signing in as {memberName}. Your profile is public once approved.
                 </p>
               )}
+
+              {seller ? (
+                <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px]">
+                  <span className="border border-ink/15 px-2 py-1 font-semibold uppercase tracking-[0.12em] text-ink/55">
+                    {seller.fee_plan === "monthly" ? "Monthly support" : "5% of sales"}
+                  </span>
+                  <span
+                    className={
+                      seller.fee_current
+                        ? "border border-emerald-200 bg-emerald-50 px-2 py-1 font-semibold uppercase tracking-[0.12em] text-emerald-700"
+                        : "border border-amber-200 bg-amber-50 px-2 py-1 font-semibold uppercase tracking-[0.12em] text-amber-700"
+                    }
+                  >
+                    {seller.fee_current ? "Market support current" : "Support needed"}
+                  </span>
+                  {seller.fee_plan === "monthly" ? (
+                    <Link href="/give?fund=community-market-upkeep" className="font-semibold text-gold hover:underline">
+                      Give to the market upkeep fund
+                    </Link>
+                  ) : null}
+                </div>
+              ) : null}
+
+              <fieldset className="mt-5 border border-ink/10 p-4">
+                <legend className="px-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-ink/45">
+                  How you support the market
+                </legend>
+                <div className="mt-2 grid gap-3">
+                  <label className="flex cursor-pointer items-start gap-3 border border-ink/10 p-3">
+                    <input
+                      type="radio"
+                      name="fee_plan"
+                      checked={feePlan === "monthly"}
+                      onChange={() => setFeePlan("monthly")}
+                      className="mt-1"
+                    />
+                    <span>
+                      <span className="block text-sm font-semibold text-midnight">Monthly gift of $1 or more</span>
+                      <span className="mt-1 block text-[12px] leading-relaxed text-ink/55">
+                        A monthly donation to the market upkeep fund. The elders confirm each month before
+                        your stall stays open.
+                      </span>
+                    </span>
+                  </label>
+                  {feePlan === "monthly" ? (
+                    <label className="ml-7 block">
+                      <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-ink/45">
+                        Monthly amount in dollars
+                      </span>
+                      <input
+                        inputMode="decimal"
+                        required
+                        min="1"
+                        step="0.01"
+                        value={monthlyAmount}
+                        onChange={(event) => setMonthlyAmount(event.target.value)}
+                        className="mt-1.5 w-full border border-ink/15 bg-white px-3 py-2.5 text-sm outline-none focus:border-gold"
+                      />
+                    </label>
+                  ) : null}
+                  <label className="flex cursor-pointer items-start gap-3 border border-ink/10 p-3">
+                    <input
+                      type="radio"
+                      name="fee_plan"
+                      checked={feePlan === "royalty"}
+                      onChange={() => setFeePlan("royalty")}
+                      className="mt-1"
+                    />
+                    <span>
+                      <span className="block text-sm font-semibold text-midnight">5% of each sale</span>
+                      <span className="mt-1 block text-[12px] leading-relaxed text-ink/55">
+                        No monthly gift. Record each completed sale in your account and 5% is added to
+                        your market balance for the upkeep of the house.
+                      </span>
+                    </span>
+                  </label>
+                </div>
+              </fieldset>
 
               <div className="mt-5 space-y-4">
                 <label className="block">
@@ -293,6 +408,25 @@ export default function MarketAccountPage() {
                   <p className="mt-4 text-sm text-ink/55">
                     Your profile is waiting for approval. Listings can be added once the elders approve you.
                   </p>
+                ) : !seller.fee_current ? (
+                  <div className="mt-4 border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+                    <p className="font-semibold">Your market support is not current.</p>
+                    <p className="mt-1 text-[13px] leading-relaxed">
+                      {seller.fee_plan === "monthly"
+                        ? "Give at least $1 to the market upkeep fund, then ask the elders to confirm the gift. Your monthly amount is $"
+                        : "Your 5% balance needs attention. "}
+                      {seller.fee_plan === "monthly" ? (seller.monthly_amount_cents / 100).toFixed(2) : ""}
+                      {seller.fee_plan === "monthly" ? "." : ""}
+                    </p>
+                    {seller.fee_plan === "monthly" ? (
+                      <Link
+                        href="/give?fund=community-market-upkeep"
+                        className="mt-2 inline-block text-[11px] font-semibold uppercase tracking-[0.14em] text-gold hover:underline"
+                      >
+                        Open the market upkeep fund
+                      </Link>
+                    ) : null}
+                  </div>
                 ) : (
                   <>
                     <div className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -361,6 +495,61 @@ export default function MarketAccountPage() {
                 )}
               </form>
 
+              {seller && seller.fee_plan === "royalty" ? (
+                <form onSubmit={submitSale} className="border border-ink/10 bg-white p-6 shadow-card">
+                  <p className="eyebrow">5% market support</p>
+                  <h2 className="mt-2 font-display text-xl font-semibold text-midnight">Record a completed sale</h2>
+                  <p className="mt-2 text-sm leading-relaxed text-ink/55">
+                    When a sale is completed away from the site, record it here. Five percent is added to
+                    your market balance for the upkeep of the community.
+                  </p>
+                  <div className="mt-4 grid gap-4">
+                    <label className="block">
+                      <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-ink/45">
+                        Listing, optional
+                      </span>
+                      <select
+                        value={saleDraft.listing_id}
+                        onChange={(event) => setSaleDraft({ ...saleDraft, listing_id: event.target.value })}
+                        className="mt-1.5 w-full border border-ink/15 bg-white px-3 py-2.5 text-sm outline-none focus:border-gold"
+                      >
+                        <option value="">A sale not tied to one listing</option>
+                        {seller.listings.map((listing) => (
+                          <option key={listing.id} value={listing.id}>
+                            {listing.title}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="block">
+                      <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-ink/45">
+                        Sale amount in dollars
+                      </span>
+                      <input
+                        required
+                        inputMode="decimal"
+                        value={saleDraft.amount}
+                        onChange={(event) => setSaleDraft({ ...saleDraft, amount: event.target.value })}
+                        className="mt-1.5 w-full border border-ink/15 bg-white px-3 py-2.5 text-sm outline-none focus:border-gold"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-ink/45">
+                        Note, optional
+                      </span>
+                      <input
+                        value={saleDraft.note}
+                        onChange={(event) => setSaleDraft({ ...saleDraft, note: event.target.value })}
+                        className="mt-1.5 w-full border border-ink/15 bg-white px-3 py-2.5 text-sm outline-none focus:border-gold"
+                      />
+                    </label>
+                  </div>
+                  <button type="submit" disabled={busy} className="btn-dark mt-4 w-full py-3">
+                    Record sale and add 5%
+                  </button>
+                </form>
+              ) : null}
+
               <div className="border border-ink/10 bg-white p-6 shadow-card">
                 <h2 className="font-display text-xl font-semibold text-midnight">Your listings</h2>
                 {!seller || seller.listings.length === 0 ? (
@@ -410,6 +599,39 @@ export default function MarketAccountPage() {
                   </ul>
                 )}
               </div>
+
+              {seller && seller.fees.length > 0 ? (
+                <div className="border border-ink/10 bg-white p-6 shadow-card">
+                  <h2 className="font-display text-xl font-semibold text-midnight">Market support</h2>
+                  <p className="mt-2 text-sm leading-relaxed text-ink/55">
+                    These are the gifts and sale contributions recorded for your stall. The elders confirm
+                    them when they are received.
+                  </p>
+                  <ul className="mt-4 divide-y divide-ink/10">
+                    {seller.fees.map((fee) => (
+                      <li key={fee.id} className="flex flex-wrap items-start justify-between gap-3 py-3 text-sm">
+                        <div>
+                          <p className="font-medium text-midnight">
+                            {fee.kind === "monthly" ? `Monthly support ${fee.period}` : "5% sale contribution"}
+                          </p>
+                          <p className="text-xs text-ink/45">
+                            {fee.kind === "royalty" && fee.sale_amount_cents
+                              ? `Sale ${price(fee.sale_amount_cents)} · `
+                              : ""}
+                            {fee.created_at.slice(0, 10)}
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <p className="font-semibold text-midnight">{price(fee.amount_cents)}</p>
+                          <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-ink/45">
+                            {fee.status}
+                          </p>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
             </div>
           </div>
         ) : null}

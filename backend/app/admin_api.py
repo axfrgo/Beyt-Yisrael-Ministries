@@ -10,12 +10,13 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel, Field
 from PIL import Image, UnidentifiedImageError
 
 from .auth import (
     COOKIE_NAME,
+    COOKIE_SECURE,
     TOKEN_TTL,
     clear_login_failures,
     create_token,
@@ -28,6 +29,8 @@ from .auth import (
 from .bible import lookup_reference, slugify
 from .db import MEDIA_DIR, connect, fetch_settings, get_db, utcnow
 from .events import EVENT_KINDS, RECURRENCES, store_datetime
+from .rate_limit import enforce
+from .uploads import read_upload
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -53,6 +56,7 @@ ALLOWED_IMAGE_TYPES = {
 }
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+MAX_IMAGE_PIXELS = 40_000_000
 
 
 def public_user(user: dict) -> dict:
@@ -68,7 +72,8 @@ class LoginIn(BaseModel):
 
 
 @router.post("/login")
-def login(payload: LoginIn, response: Response, db=Depends(get_db)) -> dict:
+def login(payload: LoginIn, request: Request, response: Response, db=Depends(get_db)) -> dict:
+    enforce(request, "admin-login", 20, 600, "Too many sign-in attempts. Wait a few minutes.")
     email = payload.email.strip().lower()
     if login_throttled(email):
         raise HTTPException(status_code=429, detail="Too many attempts. Please wait a few minutes.")
@@ -86,7 +91,7 @@ def login(payload: LoginIn, response: Response, db=Depends(get_db)) -> dict:
         max_age=int(TOKEN_TTL.total_seconds()),
         httponly=True,
         samesite="lax",
-        secure=False,
+        secure=COOKIE_SECURE,
         path="/",
     )
     return {"user": public_user(dict(user))}
@@ -438,19 +443,23 @@ async def upload_media(
     admin=Depends(current_admin),
     db=Depends(get_db),
 ) -> dict:
-    data = await file.read()
-    if not data:
-        raise HTTPException(status_code=400, detail="The uploaded file is empty.")
-    if len(data) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="Images must be smaller than 10 MB.")
+    data = await read_upload(file, MAX_UPLOAD_BYTES, "The image")
 
     try:
         image = Image.open(io.BytesIO(data))
+        width, height = image.size
+        if width * height > MAX_IMAGE_PIXELS:
+            raise HTTPException(
+                status_code=413,
+                detail="That image has too many pixels. Use a smaller image.",
+            )
         image.verify()
         image = Image.open(io.BytesIO(data))
         image_format = (image.format or "").upper()
         width, height = image.size
-    except (UnidentifiedImageError, OSError):
+    except HTTPException:
+        raise
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
         raise HTTPException(status_code=400, detail="That file is not a valid image.")
 
     extension = ALLOWED_IMAGE_TYPES.get(image_format)
@@ -510,7 +519,7 @@ def delete_media(media_id: int, admin=Depends(current_admin), db=Depends(get_db)
     if row is None:
         raise HTTPException(status_code=404, detail="Media not found.")
     target = (MEDIA_DIR / row["filename"]).resolve()
-    if str(target).startswith(str(MEDIA_DIR.resolve())) and target.exists():
+    if target.is_relative_to(MEDIA_DIR.resolve()) and target.exists():
         target.unlink()
     db.execute("DELETE FROM media WHERE id = ?", (media_id,))
     db.commit()
@@ -1220,7 +1229,10 @@ def list_market_sellers(admin=Depends(current_admin), db=Depends(get_db)) -> lis
     rows = db.execute(
         "SELECT s.*, m.username, m.email, "
         "(SELECT COUNT(*) FROM market_listings l WHERE l.seller_id = s.id AND l.status = 'active') "
-        "AS active_listings FROM market_sellers s JOIN members m ON m.id = s.member_id "
+        "AS active_listings, "
+        "(SELECT COALESCE(SUM(f.amount_cents), 0) FROM market_fees f "
+        "WHERE f.seller_id = s.id AND f.status = 'due') AS fees_due_cents "
+        "FROM market_sellers s JOIN members m ON m.id = s.member_id "
         "ORDER BY s.approved, s.created_at DESC"
     ).fetchall()
     return [dict(row) for row in rows]
@@ -1241,6 +1253,137 @@ def set_market_approval(
     )
     db.commit()
     return {"ok": True, "approved": payload.approved}
+
+
+class MarketFeeStatusIn(BaseModel):
+    status: str = Field(max_length=20)
+
+
+class MonthlyMarketFeeIn(BaseModel):
+    amount: float | None = Field(None, ge=0, le=100_000)
+
+
+def market_period_end(period: str) -> str:
+    year, month = (int(part) for part in period.split("-", 1))
+    next_month = datetime.date(year + (month == 12), 1 if month == 12 else month + 1, 1)
+    return (next_month - datetime.timedelta(days=1)).isoformat()
+
+
+def refresh_monthly_market_status(db, seller_id: int) -> None:
+    paid = db.execute(
+        "SELECT MAX(period) AS period FROM market_fees "
+        "WHERE seller_id = ? AND kind = 'monthly' AND status = 'paid'",
+        (seller_id,),
+    ).fetchone()["period"]
+    waived = db.execute(
+        "SELECT 1 FROM market_fees WHERE seller_id = ? AND kind = 'monthly' "
+        "AND status = 'waived' LIMIT 1",
+        (seller_id,),
+    ).fetchone()
+    if paid and market_period_end(paid) >= datetime.date.today().isoformat():
+        db.execute(
+            "UPDATE market_sellers SET fee_status = 'active', fee_paid_through = ?, "
+            "updated_at = ? WHERE id = ?",
+            (market_period_end(paid), utcnow(), seller_id),
+        )
+    elif waived:
+        db.execute(
+            "UPDATE market_sellers SET fee_status = 'waived', fee_paid_through = '', "
+            "updated_at = ? WHERE id = ?",
+            (utcnow(), seller_id),
+        )
+    else:
+        db.execute(
+            "UPDATE market_sellers SET fee_status = 'pending', fee_paid_through = '', "
+            "updated_at = ? WHERE id = ?",
+            (utcnow(), seller_id),
+        )
+
+
+@router.get("/market/fees")
+def list_market_fees(admin=Depends(current_admin), db=Depends(get_db)) -> list[dict]:
+    rows = db.execute(
+        "SELECT f.*, s.display_name, s.fee_plan, m.username, m.email "
+        "FROM market_fees f JOIN market_sellers s ON s.id = f.seller_id "
+        "JOIN members m ON m.id = s.member_id "
+        "ORDER BY CASE WHEN f.status = 'due' THEN 0 ELSE 1 END, "
+        "f.created_at DESC, f.id DESC LIMIT 400"
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+@router.patch("/market/fees/{fee_id}")
+def set_market_fee_status(
+    fee_id: int,
+    payload: MarketFeeStatusIn,
+    admin=Depends(current_admin),
+    db=Depends(get_db),
+) -> dict:
+    if payload.status not in ("due", "paid", "waived"):
+        raise HTTPException(status_code=400, detail="Unknown fee status.")
+    fee = db.execute(
+        "SELECT f.*, s.fee_plan FROM market_fees f JOIN market_sellers s ON s.id = f.seller_id "
+        "WHERE f.id = ?",
+        (fee_id,),
+    ).fetchone()
+    if fee is None:
+        raise HTTPException(status_code=404, detail="Market fee not found.")
+    if fee["kind"] == "monthly" and payload.status == "paid" and not fee["period"]:
+        raise HTTPException(status_code=400, detail="This monthly fee has no billing period.")
+
+    db.execute(
+        "UPDATE market_fees SET status = ?, paid_at = ? WHERE id = ?",
+        (payload.status, utcnow() if payload.status == "paid" else None, fee_id),
+    )
+    if fee["kind"] == "monthly":
+        refresh_monthly_market_status(db, fee["seller_id"])
+    db.commit()
+    updated = db.execute("SELECT * FROM market_fees WHERE id = ?", (fee_id,)).fetchone()
+    return {"ok": True, "fee": dict(updated)}
+
+
+@router.post("/market/sellers/{seller_id}/monthly-fee")
+def add_monthly_market_fee(
+    seller_id: int,
+    payload: MonthlyMarketFeeIn,
+    admin=Depends(current_admin),
+    db=Depends(get_db),
+) -> dict:
+    seller = db.execute(
+        "SELECT id, fee_plan, monthly_amount_cents FROM market_sellers WHERE id = ?",
+        (seller_id,),
+    ).fetchone()
+    if seller is None:
+        raise HTTPException(status_code=404, detail="Seller not found.")
+    if seller["fee_plan"] != "monthly":
+        raise HTTPException(status_code=400, detail="This seller is on the 5% royalty plan.")
+    amount_cents = (
+        int(round(payload.amount * 100))
+        if payload.amount is not None
+        else int(seller["monthly_amount_cents"])
+    )
+    if amount_cents < 100:
+        raise HTTPException(status_code=400, detail="Monthly support must be at least $1.00.")
+    period = datetime.date.today().strftime("%Y-%m")
+    existing = db.execute(
+        "SELECT id FROM market_fees WHERE seller_id = ? AND kind = 'monthly' AND period = ?",
+        (seller_id, period),
+    ).fetchone()
+    if existing:
+        db.execute(
+            "UPDATE market_fees SET amount_cents = ? WHERE id = ? AND status = 'due'",
+            (amount_cents, existing["id"]),
+        )
+        fee_id = existing["id"]
+    else:
+        cursor = db.execute(
+            "INSERT INTO market_fees (seller_id, kind, period, amount_cents, status, created_at) "
+            "VALUES (?, 'monthly', ?, ?, 'due', ?)",
+            (seller_id, period, amount_cents, utcnow()),
+        )
+        fee_id = cursor.lastrowid
+    db.commit()
+    return {"fee": dict(db.execute("SELECT * FROM market_fees WHERE id = ?", (fee_id,)).fetchone())}
 
 
 @router.get("/market/listings")
@@ -1446,30 +1589,47 @@ def crm_overview(days: int = 7, admin=Depends(current_admin), db=Depends(get_db)
         ).fetchall()
     ]
     recent = crm_events(db, "WHERE e.created_at >= ?", (since,), 80)
-    sessions = db.execute(
-        "SELECT COUNT(DISTINCT json_extract(detail, '$.session')) "
-        "FROM activity_events WHERE kind = 'page_view' AND created_at >= ? "
-        "AND json_valid(detail) AND json_extract(detail, '$.session') IS NOT NULL",
-        (since,),
-    ).fetchone()[0]
+
+    def parsed_activity(cutoff: str, kinds: tuple[str, ...]) -> list[dict]:
+        placeholders = ", ".join("?" for _ in kinds)
+        rows = db.execute(
+            f"SELECT detail FROM activity_events WHERE kind IN ({placeholders}) "
+            "AND created_at >= ?",
+            (*kinds, cutoff),
+        ).fetchall()
+        parsed: list[dict] = []
+        for row in rows:
+            try:
+                value = json.loads(row["detail"] or "{}")
+            except (TypeError, ValueError, json.JSONDecodeError):
+                continue
+            if isinstance(value, dict):
+                parsed.append(value)
+        return parsed
+
+    page_events = parsed_activity(since, ("page_view",))
+    sessions = len(
+        {item["session"] for item in page_events if isinstance(item.get("session"), str) and item["session"]}
+    )
     active_cutoff = (
         datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=15)
     ).isoformat(timespec="seconds")
-    active_now = db.execute(
-        "SELECT COUNT(DISTINCT json_extract(detail, '$.session')) "
-        "FROM activity_events WHERE created_at >= ? "
-        "AND json_valid(detail) AND json_extract(detail, '$.session') IS NOT NULL",
-        (active_cutoff,),
-    ).fetchone()[0]
+    active_events = parsed_activity(active_cutoff, ("page_view", "click"))
+    active_now = len(
+        {
+            item["session"]
+            for item in active_events
+            if isinstance(item.get("session"), str) and item["session"]
+        }
+    )
+    device_counts: dict[str, int] = {}
+    for item in page_events:
+        device = item.get("device")
+        if isinstance(device, str) and device:
+            device_counts[device] = device_counts.get(device, 0) + 1
     devices = [
-        dict(row)
-        for row in db.execute(
-            "SELECT json_extract(detail, '$.device') AS device, COUNT(*) AS views "
-            "FROM activity_events WHERE kind = 'page_view' AND created_at >= ? "
-            "AND json_valid(detail) AND json_extract(detail, '$.device') IS NOT NULL "
-            "GROUP BY device ORDER BY views DESC",
-            (since,),
-        ).fetchall()
+        {"device": device, "views": views}
+        for device, views in sorted(device_counts.items(), key=lambda pair: pair[1], reverse=True)
     ]
     path_stats = [
         dict(row)
@@ -1494,7 +1654,9 @@ def crm_overview(days: int = 7, admin=Depends(current_admin), db=Depends(get_db)
             "(SELECT COUNT(*) FROM community_audio a JOIN audio_creators c ON c.id = a.creator_id "
             "WHERE c.member_id = m.id) AS audio, "
             "(SELECT approved FROM audio_creators c WHERE c.member_id = m.id) AS creator_approved "
-            "FROM members m ORDER BY COALESCE(last_seen, m.created_at) DESC LIMIT 100"
+            "FROM members m ORDER BY COALESCE("
+            "(SELECT MAX(e.created_at) FROM activity_events e WHERE e.member_id = m.id), "
+            "m.created_at) DESC LIMIT 100"
         ).fetchall()
     ]
 

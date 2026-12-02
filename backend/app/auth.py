@@ -18,6 +18,12 @@ ITERATIONS = 210_000
 COOKIE_NAME = "bym_admin"
 ALGORITHM = "HS256"
 TOKEN_TTL = timedelta(days=7)
+COOKIE_SECURE = os.environ.get("BYM_COOKIE_SECURE", "").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
 
 
 def _load_secret() -> str:
@@ -59,6 +65,7 @@ def create_token(user: dict) -> str:
     now = datetime.now(timezone.utc)
     payload = {
         "sub": str(user["id"]),
+        "kind": "admin",
         "email": user["email"],
         "iat": int(now.timestamp()),
         "exp": int((now + TOKEN_TTL).timestamp()),
@@ -110,6 +117,8 @@ def current_admin(request: Request) -> dict:
         raise HTTPException(status_code=401, detail="Authentication required.")
 
     payload = decode_token(token)
+    if payload.get("kind") != "admin":
+        raise HTTPException(status_code=401, detail="Admin session required.")
     conn = connect()
     try:
         row = conn.execute(
@@ -157,6 +166,8 @@ def optional_member(request: Request) -> dict | None:
     try:
         payload = jwt.decode(token, SECRET, algorithms=[ALGORITHM])
     except jwt.InvalidTokenError:
+        return None
+    if payload.get("kind") != "member":
         return None
     conn = connect()
     try:

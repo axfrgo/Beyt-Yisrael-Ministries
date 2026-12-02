@@ -333,6 +333,11 @@ CREATE TABLE IF NOT EXISTS market_sellers (
     location     TEXT NOT NULL DEFAULT '',
     contact      TEXT NOT NULL DEFAULT '',
     approved     INTEGER NOT NULL DEFAULT 0,
+    fee_plan     TEXT NOT NULL DEFAULT 'royalty',
+    monthly_amount_cents INTEGER NOT NULL DEFAULT 0,
+    fee_status   TEXT NOT NULL DEFAULT 'active',
+    fee_paid_through TEXT NOT NULL DEFAULT '',
+    fee_started_at TEXT NOT NULL DEFAULT '',
     created_at   TEXT NOT NULL,
     updated_at   TEXT
 );
@@ -351,6 +356,22 @@ CREATE TABLE IF NOT EXISTS market_listings (
     updated_at  TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_market_listings ON market_listings(status, created_at);
+
+CREATE TABLE IF NOT EXISTS market_fees (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    seller_id         INTEGER NOT NULL REFERENCES market_sellers(id) ON DELETE CASCADE,
+    kind              TEXT NOT NULL DEFAULT 'monthly',
+    period            TEXT NOT NULL DEFAULT '',
+    amount_cents      INTEGER NOT NULL,
+    sale_amount_cents INTEGER NOT NULL DEFAULT 0,
+    listing_id        INTEGER REFERENCES market_listings(id) ON DELETE SET NULL,
+    status            TEXT NOT NULL DEFAULT 'due',
+    note              TEXT NOT NULL DEFAULT '',
+    created_at        TEXT NOT NULL,
+    paid_at           TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_market_fees_seller ON market_fees(seller_id, created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_market_fees_monthly ON market_fees(seller_id, period) WHERE kind = 'monthly';
 
 CREATE TABLE IF NOT EXISTS audio_creators (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -425,6 +446,7 @@ _TABLES_WITH_ID = {
     "ideas",
     "market_sellers",
     "market_listings",
+    "market_fees",
     "audio_creators",
     "community_audio",
     "activity_events",
@@ -629,6 +651,21 @@ def init_db() -> None:
                 ("plays", "INTEGER NOT NULL DEFAULT 0"),
                 ("transcript", "TEXT NOT NULL DEFAULT ''"),
             ],
+        )
+        _ensure_columns(
+            conn,
+            "market_sellers",
+            [
+                ("fee_plan", "TEXT NOT NULL DEFAULT 'royalty'"),
+                ("monthly_amount_cents", "INTEGER NOT NULL DEFAULT 0"),
+                ("fee_status", "TEXT NOT NULL DEFAULT 'active'"),
+                ("fee_paid_through", "TEXT NOT NULL DEFAULT ''"),
+                ("fee_started_at", "TEXT NOT NULL DEFAULT ''"),
+            ],
+        )
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_market_fees_monthly "
+            "ON market_fees(seller_id, period) WHERE kind = 'monthly'"
         )
         conn.commit()
     finally:

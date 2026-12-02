@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from .auth import (
+    COOKIE_SECURE,
     MEMBER_COOKIE,
     TOKEN_TTL,
     clear_login_failures,
@@ -36,6 +37,7 @@ from .auth import (
 )
 from .db import MEDIA_DIR, get_db, utcnow
 from .rate_limit import enforce, limited
+from .uploads import read_upload
 
 router = APIRouter(prefix="/api/community", tags=["community"])
 
@@ -252,7 +254,7 @@ def sign_in(response: Response, member: dict) -> None:
         max_age=int(TOKEN_TTL.total_seconds()),
         httponly=True,
         samesite="lax",
-        secure=False,
+        secure=COOKIE_SECURE,
         path="/",
     )
 
@@ -268,7 +270,10 @@ class RegisterIn(BaseModel):
 
 
 @router.post("/register")
-def register(payload: RegisterIn, response: Response, db=Depends(get_db)) -> dict:
+def register(
+    payload: RegisterIn, request: Request, response: Response, db=Depends(get_db)
+) -> dict:
+    enforce(request, "member-register", 5, 3600, "Too many accounts from this connection. Try again later.")
     name = payload.name.strip()
     email = payload.email.strip().lower()
     username = payload.username.strip().lower().lstrip("@")
@@ -306,7 +311,10 @@ class MemberLoginIn(BaseModel):
 
 
 @router.post("/login")
-def member_login(payload: MemberLoginIn, response: Response, db=Depends(get_db)) -> dict:
+def member_login(
+    payload: MemberLoginIn, request: Request, response: Response, db=Depends(get_db)
+) -> dict:
+    enforce(request, "member-login", 30, 600, "Too many sign-in attempts. Wait a few minutes.")
     identifier = payload.identifier.strip().lower()
     if login_throttled(identifier):
         raise HTTPException(status_code=429, detail="Too many attempts. Please wait a few minutes.")
@@ -465,8 +473,10 @@ def member_profile(username: str, request: Request, db=Depends(get_db)) -> dict:
 
 @router.post("/members/{username}/follow")
 def follow_member(
-    username: str, member=Depends(current_member), db=Depends(get_db)
+    username: str, request: Request, member=Depends(current_member), db=Depends(get_db)
 ) -> dict:
+    if limited(f"follow:{member['id']}", 120, 3600):
+        raise HTTPException(status_code=429, detail="That is many follow changes in an hour. Slow down a little.")
     target = db.execute(
         "SELECT id FROM members WHERE username = ?", (username.lower().lstrip("@"),)
     ).fetchone()
@@ -546,7 +556,11 @@ def clean_post(payload: PostIn) -> tuple[str, str]:
 
 
 @router.post("/posts")
-def create_post(payload: PostIn, member=Depends(current_member), db=Depends(get_db)) -> dict:
+def create_post(
+    payload: PostIn, request: Request, member=Depends(current_member), db=Depends(get_db)
+) -> dict:
+    if limited(f"post:{member['id']}", 30, 3600):
+        raise HTTPException(status_code=429, detail="That is many posts in an hour. Slow down a little.")
     body, image = clean_post(payload)
     cursor = db.execute(
         "INSERT INTO member_posts (member_id, body, image, created_at) VALUES (?, ?, ?, ?)",
@@ -573,7 +587,11 @@ def delete_post(post_id: int, member=Depends(current_member), db=Depends(get_db)
 
 
 @router.post("/posts/{post_id}/like")
-def like_post(post_id: int, member=Depends(current_member), db=Depends(get_db)) -> dict:
+def like_post(
+    post_id: int, request: Request, member=Depends(current_member), db=Depends(get_db)
+) -> dict:
+    if limited(f"like:{member['id']}", 300, 3600):
+        raise HTTPException(status_code=429, detail="That is many reactions in an hour. Slow down a little.")
     if db.execute("SELECT id FROM member_posts WHERE id = ?", (post_id,)).fetchone() is None:
         raise HTTPException(status_code=404, detail="That post no longer exists.")
     existing = db.execute(
@@ -602,7 +620,11 @@ def like_post(post_id: int, member=Depends(current_member), db=Depends(get_db)) 
 
 
 @router.post("/posts/{post_id}/repost")
-def repost_post(post_id: int, member=Depends(current_member), db=Depends(get_db)) -> dict:
+def repost_post(
+    post_id: int, request: Request, member=Depends(current_member), db=Depends(get_db)
+) -> dict:
+    if limited(f"repost:{member['id']}", 300, 3600):
+        raise HTTPException(status_code=429, detail="That is many reposts in an hour. Slow down a little.")
     if db.execute("SELECT id FROM member_posts WHERE id = ?", (post_id,)).fetchone() is None:
         raise HTTPException(status_code=404, detail="That post no longer exists.")
     existing = db.execute(
@@ -636,8 +658,14 @@ class CommentIn(BaseModel):
 
 @router.post("/posts/{post_id}/comments")
 def add_comment(
-    post_id: int, payload: CommentIn, member=Depends(current_member), db=Depends(get_db)
+    post_id: int,
+    payload: CommentIn,
+    request: Request,
+    member=Depends(current_member),
+    db=Depends(get_db),
 ) -> dict:
+    if limited(f"comment:{member['id']}", 120, 3600):
+        raise HTTPException(status_code=429, detail="That is many comments in an hour. Slow down a little.")
     if db.execute("SELECT id FROM member_posts WHERE id = ?", (post_id,)).fetchone() is None:
         raise HTTPException(status_code=404, detail="That post no longer exists.")
     body = payload.body.strip()
@@ -715,6 +743,7 @@ AUDIO_UPLOAD_TYPES = {
 COVER_EXTENSIONS = {"JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp"}
 MAX_AUDIO_BYTES = 40 * 1024 * 1024
 MAX_COVER_BYTES = 8 * 1024 * 1024
+MAX_IMAGE_PIXELS = 40_000_000
 
 AUDIO_SELECT = (
     "SELECT a.*, c.display_name, m.username "
@@ -899,11 +928,7 @@ async def transcribe_audio(
         raise HTTPException(
             status_code=429, detail="That is many transcriptions in an hour. Slow down a little."
         )
-    data = await file.read()
-    if not data:
-        raise HTTPException(status_code=400, detail="The uploaded file is empty.")
-    if len(data) > MAX_AUDIO_BYTES:
-        raise HTTPException(status_code=413, detail="Audio files must be smaller than 40 MB.")
+    data = await read_upload(file, MAX_AUDIO_BYTES, "The audio file")
 
     suffix = Path(file.filename or "audio").suffix.lower() or ".webm"
     handle, path = tempfile.mkstemp(suffix=suffix, dir=str(MEDIA_DIR))
@@ -986,26 +1011,25 @@ async def upload_audio_file(
     if limited(f"audio-upload:{member['id']}", 40, 3600):
         raise HTTPException(status_code=429, detail="That is many uploads in an hour. Slow down a little.")
 
-    data = await file.read()
-    if not data:
-        raise HTTPException(status_code=400, detail="The uploaded file is empty.")
     name = file.filename or "upload"
     is_cover = kind == "cover"
     limit = MAX_COVER_BYTES if is_cover else MAX_AUDIO_BYTES
-    if len(data) > limit:
-        raise HTTPException(
-            status_code=413,
-            detail="Covers must be smaller than 8 MB."
-            if is_cover
-            else "Audio files must be smaller than 40 MB.",
-        )
+    data = await read_upload(file, limit, "The cover" if is_cover else "The audio file")
 
     if is_cover:
         try:
-            Image.open(io.BytesIO(data)).verify()
+            image = Image.open(io.BytesIO(data))
+            if image.width * image.height > MAX_IMAGE_PIXELS:
+                raise HTTPException(
+                    status_code=413,
+                    detail="That cover has too many pixels. Use a smaller image.",
+                )
+            image.verify()
             image_format = Image.open(io.BytesIO(data)).format or ""
             extension = COVER_EXTENSIONS.get(image_format.upper())
-        except (UnidentifiedImageError, OSError):
+        except HTTPException:
+            raise
+        except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
             extension = None
         if extension is None:
             raise HTTPException(status_code=400, detail="Please upload a JPEG, PNG or WEBP cover image.")
@@ -1164,6 +1188,53 @@ def remove_audio(
 
 MARKET_KINDS = ("product", "service")
 LISTING_STATUSES = ("active", "sold", "hidden")
+MARKET_FEE_PLANS = ("monthly", "royalty")
+
+
+def current_fee_period() -> str:
+    return dt.date.today().strftime("%Y-%m")
+
+
+def fee_period_end(period: str) -> str:
+    year, month = (int(part) for part in period.split("-", 1))
+    next_month = dt.date(year + (month == 12), 1 if month == 12 else month + 1, 1)
+    return (next_month - dt.timedelta(days=1)).isoformat()
+
+
+def market_fee_current(row) -> bool:
+    """A seller may trade while their chosen support is current."""
+    try:
+        plan = row["fee_plan"]
+        status = row["fee_status"]
+        paid_through = row["fee_paid_through"] or ""
+    except (KeyError, IndexError):
+        return True
+    if status == "waived" or plan == "royalty":
+        return True
+    if plan != "monthly" or status != "active" or not paid_through:
+        return False
+    return paid_through >= dt.date.today().isoformat()
+
+
+def ensure_monthly_fee(db, seller_id: int, amount_cents: int) -> None:
+    period = current_fee_period()
+    existing = db.execute(
+        "SELECT id, status, amount_cents FROM market_fees "
+        "WHERE seller_id = ? AND kind = 'monthly' AND period = ?",
+        (seller_id, period),
+    ).fetchone()
+    if existing:
+        if existing["status"] == "due" and int(existing["amount_cents"]) != amount_cents:
+            db.execute(
+                "UPDATE market_fees SET amount_cents = ? WHERE id = ?",
+                (amount_cents, existing["id"]),
+            )
+        return
+    db.execute(
+        "INSERT INTO market_fees (seller_id, kind, period, amount_cents, status, "
+        "created_at) VALUES (?, 'monthly', ?, ?, 'due', ?)",
+        (seller_id, period, amount_cents, utcnow()),
+    )
 
 
 def listing_dict(row, contact: str = "") -> dict:
@@ -1191,7 +1262,8 @@ def listing_dict(row, contact: str = "") -> dict:
 def market(request: Request, kind: str = "all", db=Depends(get_db)) -> dict:
     viewer = optional_member(request)
     query = (
-        "SELECT l.*, s.display_name, s.location, s.contact, s.approved, m.username "
+        "SELECT l.*, s.display_name, s.location, s.contact, s.approved, "
+        "s.fee_plan, s.fee_status, s.fee_paid_through, m.username "
         "FROM market_listings l "
         "JOIN market_sellers s ON s.id = l.seller_id "
         "JOIN members m ON m.id = s.member_id "
@@ -1202,12 +1274,17 @@ def market(request: Request, kind: str = "all", db=Depends(get_db)) -> dict:
         query += " AND l.kind = ?"
         params.append(kind)
     query += " ORDER BY l.created_at DESC, l.id DESC LIMIT 200"
-    rows = db.execute(query, params).fetchall()
-    sellers = db.execute(
-        "SELECT s.display_name, s.bio, s.looking_for, s.location, s.contact, m.username "
-        "FROM market_sellers s JOIN members m ON m.id = s.member_id "
-        "WHERE s.approved = 1 ORDER BY s.display_name LIMIT 100"
-    ).fetchall()
+    rows = [row for row in db.execute(query, params).fetchall() if market_fee_current(row)]
+    sellers = [
+        row
+        for row in db.execute(
+            "SELECT s.display_name, s.bio, s.looking_for, s.location, s.contact, "
+            "s.fee_plan, s.fee_status, s.fee_paid_through, m.username "
+            "FROM market_sellers s JOIN members m ON m.id = s.member_id "
+            "WHERE s.approved = 1 ORDER BY s.display_name LIMIT 100"
+        ).fetchall()
+        if market_fee_current(row)
+    ]
     return {
         "listings": [listing_dict(row, row["contact"] if viewer else "") for row in rows],
         "sellers": [
@@ -1231,6 +1308,8 @@ class SellerIn(BaseModel):
     looking_for: str = Field("", max_length=300)
     location: str = Field("", max_length=120)
     contact: str = Field("", max_length=200)
+    fee_plan: str = Field("royalty", max_length=20)
+    monthly_amount: float = Field(0, ge=0, le=100_000)
 
 
 class ListingIn(BaseModel):
@@ -1258,6 +1337,12 @@ def seller_payload(db, member_id: int) -> dict | None:
         "ORDER BY l.created_at DESC, l.id DESC",
         (member_id,),
     ).fetchall()
+    fees = db.execute(
+        "SELECT id, kind, period, amount_cents, sale_amount_cents, listing_id, status, "
+        "note, created_at, paid_at FROM market_fees WHERE seller_id = ? "
+        "ORDER BY created_at DESC, id DESC LIMIT 30",
+        (row["id"],),
+    ).fetchall()
     return {
         "id": row["id"],
         "display_name": row["display_name"],
@@ -1267,13 +1352,24 @@ def seller_payload(db, member_id: int) -> dict | None:
         "contact": row["contact"],
         "approved": bool(row["approved"]),
         "username": row["username"],
+        "fee_plan": row["fee_plan"],
+        "monthly_amount_cents": row["monthly_amount_cents"],
+        "fee_status": row["fee_status"],
+        "fee_paid_through": row["fee_paid_through"] or "",
+        "fee_current": market_fee_current(row),
+        "fees": [dict(fee) for fee in fees],
         "listings": [listing_dict(item, item["contact"]) for item in listings],
     }
 
 
 @router.get("/market/me")
 def market_me(member=Depends(current_member), db=Depends(get_db)) -> dict:
-    return {"seller": seller_payload(db, member["id"])}
+    seller = seller_payload(db, member["id"])
+    if seller and seller["fee_plan"] == "monthly" and seller["monthly_amount_cents"] >= 100:
+        ensure_monthly_fee(db, seller["id"], seller["monthly_amount_cents"])
+        db.commit()
+        seller = seller_payload(db, member["id"])
+    return {"seller": seller}
 
 
 @router.post("/market/profile")
@@ -1281,6 +1377,14 @@ def save_market_profile(
     payload: SellerIn, request: Request, member=Depends(current_member), db=Depends(get_db)
 ) -> dict:
     enforce(request, "market-profile", 10, 3600, "That is several profile saves. Try again later.")
+    plan = payload.fee_plan if payload.fee_plan in MARKET_FEE_PLANS else "monthly"
+    amount_cents = int(round(payload.monthly_amount * 100)) if plan == "monthly" else 0
+    if plan == "monthly" and amount_cents < 100:
+        raise HTTPException(
+            status_code=400,
+            detail="Monthly market support must be at least $1.00.",
+        )
+
     values = (
         payload.display_name.strip(),
         payload.bio.strip(),
@@ -1289,23 +1393,63 @@ def save_market_profile(
         payload.contact.strip(),
     )
     row = db.execute(
-        "SELECT id, contact FROM market_sellers WHERE member_id = ?", (member["id"],)
+        "SELECT * FROM market_sellers WHERE member_id = ?", (member["id"],)
     ).fetchone()
+    now = utcnow()
     if row:
         # A changed contact goes back to the elders for approval.
         recheck = 0 if row["contact"] != values[4] else 1
+        paid_through = row["fee_paid_through"] or ""
+        fee_status = row["fee_status"] or "pending"
+        if plan == "royalty":
+            fee_status = "active"
+            paid_through = ""
+        elif row["fee_plan"] != "monthly" or fee_status not in {"active", "waived"}:
+            fee_status = (
+                "active"
+                if paid_through and paid_through >= dt.date.today().isoformat()
+                else "pending"
+            )
         db.execute(
             "UPDATE market_sellers SET display_name = ?, bio = ?, looking_for = ?, location = ?, "
-            "contact = ?, approved = CASE WHEN ? = 0 THEN 0 ELSE approved END, updated_at = ? "
-            "WHERE id = ?",
-            (*values, recheck, utcnow(), row["id"]),
+            "contact = ?, approved = CASE WHEN ? = 0 THEN 0 ELSE approved END, "
+            "fee_plan = ?, monthly_amount_cents = ?, fee_status = ?, fee_paid_through = ?, "
+            "updated_at = ? WHERE id = ?",
+            (
+                *values,
+                recheck,
+                plan,
+                amount_cents,
+                fee_status,
+                paid_through,
+                now,
+                row["id"],
+            ),
         )
+        seller_id = row["id"]
+        if plan == "monthly":
+            ensure_monthly_fee(db, seller_id, amount_cents)
     else:
-        db.execute(
+        fee_status = "pending" if plan == "monthly" else "active"
+        cursor = db.execute(
             "INSERT INTO market_sellers (member_id, display_name, bio, looking_for, location, "
-            "contact, approved, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)",
-            (member["id"], *values, utcnow(), utcnow()),
+            "contact, approved, fee_plan, monthly_amount_cents, fee_status, fee_paid_through, "
+            "fee_started_at, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, '', ?, ?, ?)",
+            (
+                member["id"],
+                *values,
+                plan,
+                amount_cents,
+                fee_status,
+                now,
+                now,
+                now,
+            ),
         )
+        seller_id = cursor.lastrowid
+        if plan == "monthly":
+            ensure_monthly_fee(db, seller_id, amount_cents)
     db.commit()
     return {"seller": seller_payload(db, member["id"])}
 
@@ -1315,12 +1459,19 @@ def add_listing(
     payload: ListingIn, member=Depends(current_member), db=Depends(get_db)
 ) -> dict:
     seller = db.execute(
-        "SELECT id, approved FROM market_sellers WHERE member_id = ?", (member["id"],)
+        "SELECT id, approved, fee_plan, fee_status, fee_paid_through "
+        "FROM market_sellers WHERE member_id = ?",
+        (member["id"],),
     ).fetchone()
     if seller is None:
         raise HTTPException(status_code=400, detail="Create your seller profile first.")
     if not seller["approved"]:
         raise HTTPException(status_code=403, detail="Your market profile is still waiting for approval.")
+    if not market_fee_current(seller):
+        raise HTTPException(
+            status_code=402,
+            detail="Your monthly market support is not current. Give through the market upkeep fund, then ask the elders to confirm it.",
+        )
     if limited(f"listing:{member['id']}", 20, 3600):
         raise HTTPException(status_code=429, detail="That is many listings in an hour. Slow down a little.")
     live = count(
@@ -1353,6 +1504,63 @@ def add_listing(
     profile = seller_payload(db, member["id"])
     created = next(item for item in profile["listings"] if item["id"] == cursor.lastrowid)
     return {"listing": created, "seller": profile}
+
+
+class MarketSaleIn(BaseModel):
+    listing_id: int | None = None
+    amount: float = Field(gt=0, le=1_000_000)
+    note: str = Field("", max_length=300)
+
+
+@router.post("/market/sales")
+def record_market_sale(
+    payload: MarketSaleIn, member=Depends(current_member), db=Depends(get_db)
+) -> dict:
+    seller = db.execute(
+        "SELECT id, approved, fee_plan, fee_status, fee_paid_through "
+        "FROM market_sellers WHERE member_id = ?",
+        (member["id"],),
+    ).fetchone()
+    if seller is None:
+        raise HTTPException(status_code=400, detail="Create your seller profile first.")
+    if not seller["approved"]:
+        raise HTTPException(status_code=403, detail="Your market profile is still waiting for approval.")
+    if seller["fee_plan"] != "royalty":
+        raise HTTPException(
+            status_code=400,
+            detail="Only sellers on the 5% plan record sale royalties here.",
+        )
+    if limited(f"market-sale:{member['id']}", 60, 3600):
+        raise HTTPException(status_code=429, detail="That is many sales in an hour. Slow down a little.")
+
+    listing_id = payload.listing_id
+    if listing_id is not None:
+        owned = db.execute(
+            "SELECT id FROM market_listings WHERE id = ? AND seller_id = ?",
+            (listing_id, seller["id"]),
+        ).fetchone()
+        if owned is None:
+            raise HTTPException(status_code=404, detail="That listing was not found in your stall.")
+
+    sale_cents = int(round(payload.amount * 100))
+    fee_cents = max(1, (sale_cents * 5 + 50) // 100)
+    now = utcnow()
+    cursor = db.execute(
+        "INSERT INTO market_fees (seller_id, kind, period, amount_cents, sale_amount_cents, "
+        "listing_id, status, note, created_at) VALUES (?, 'royalty', '', ?, ?, ?, 'due', ?, ?)",
+        (seller["id"], fee_cents, sale_cents, listing_id, payload.note.strip(), now),
+    )
+    log_event(
+        db,
+        member["id"],
+        "market_listing",
+        "/market/account",
+        f"Sale {sale_cents} cents",
+        f"5% market fee {fee_cents} cents",
+    )
+    db.commit()
+    fee = db.execute("SELECT * FROM market_fees WHERE id = ?", (cursor.lastrowid,)).fetchone()
+    return {"fee": dict(fee), "seller": seller_payload(db, member["id"])}
 
 
 @router.patch("/market/listings/{listing_id}")
